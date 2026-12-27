@@ -8,7 +8,8 @@ TMP_DIR="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/anime-enhance.XXXXXX")"
 CONFIG_FILE="$TMP_DIR/config.json"
 WRAPPER_FILE="$TMP_DIR/colab_bootstrap.py"
 OUTPUT_FILE="$TMP_DIR/colab_output.txt"
-DEFAULT_FOLDER="/content/drive/My Drive/Anime"
+DRIVE_BASE="/content/drive/MyDrive/colab-projects/video-enhance"
+LEGACY_FOLDER="/content/drive/My Drive/Anime"
 
 cleanup() { [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]] && rm -rf "$TMP_DIR"; }
 trap cleanup EXIT
@@ -38,11 +39,17 @@ set +a
 GITHUB_REPO="${GITHUB_REPO:-https://github.com/bulanramadhan/colab-video-enhance.git}"
 GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
 COLAB_REPO_DIR="${COLAB_REPO_DIR:-/content/colab-video-enhance}"
-DRIVE_SOURCE="${DRIVE_SOURCE:-$DEFAULT_FOLDER}"
-DRIVE_OUTPUT="${DRIVE_OUTPUT:-$DEFAULT_FOLDER/Enhanced}"
-DRIVE_LOG_DIR="${DRIVE_LOG_DIR:-$DEFAULT_FOLDER/EnhancerLogs}"
-DRIVE_PROFILE_DIR="${DRIVE_PROFILE_DIR:-$DEFAULT_FOLDER/EnhancerProfiles}"
-DRIVE_MODEL_DIR="${DRIVE_MODEL_DIR:-$DEFAULT_FOLDER/EnhancerModels}"
+DRIVE_SOURCE="${DRIVE_SOURCE:-$DRIVE_BASE/source}"
+DRIVE_OUTPUT="${DRIVE_OUTPUT:-$DRIVE_BASE/output}"
+DRIVE_LOG_DIR="${DRIVE_LOG_DIR:-$DRIVE_BASE/log}"
+DRIVE_PROFILE_DIR="${DRIVE_PROFILE_DIR:-$DRIVE_BASE/profiles}"
+DRIVE_MODEL_DIR="${DRIVE_MODEL_DIR:-$DRIVE_BASE/models}"
+# Migrate values copied from the previous .env.example defaults, but preserve custom paths.
+[[ "$DRIVE_SOURCE" == "$LEGACY_FOLDER" ]] && DRIVE_SOURCE="$DRIVE_BASE/source"
+[[ "$DRIVE_OUTPUT" == "$LEGACY_FOLDER/Enhanced" ]] && DRIVE_OUTPUT="$DRIVE_BASE/output"
+[[ "$DRIVE_LOG_DIR" == "$LEGACY_FOLDER/EnhancerLogs" ]] && DRIVE_LOG_DIR="$DRIVE_BASE/log"
+[[ "$DRIVE_PROFILE_DIR" == "$LEGACY_FOLDER/EnhancerProfiles" ]] && DRIVE_PROFILE_DIR="$DRIVE_BASE/profiles"
+[[ "$DRIVE_MODEL_DIR" == "$LEGACY_FOLDER/EnhancerModels" ]] && DRIVE_MODEL_DIR="$DRIVE_BASE/models"
 DEFAULT_CONFIG="${DEFAULT_CONFIG:-config/default.json}"
 
 echo "============================================================"
@@ -74,6 +81,21 @@ if ! grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"; then
     fi
 fi
 echo "[OK] Google Drive siap."
+
+# Create the standard persistent workspace on Drive before asking for paths.
+python - "$TMP_DIR/prepare_drive.py" "$DRIVE_SOURCE" "$DRIVE_OUTPUT" "$DRIVE_LOG_DIR" "$DRIVE_PROFILE_DIR" "$DRIVE_MODEL_DIR" <<'PY'
+import sys
+from pathlib import Path
+script, *folders = sys.argv[1:]
+Path(script).write_text(
+    "from pathlib import Path\\n"
+    "for value in " + repr(folders) + ":\\n"
+    "    Path(value).expanduser().mkdir(parents=True, exist_ok=True)\\n"
+    "    print('[OK] Folder siap: ' + value, flush=True)\\n",
+    encoding="utf-8"
+)
+PY
+colab exec -s "$SESSION_NAME" -f "$TMP_DIR/prepare_drive.py" --timeout 0
 
 read -r -p "Video/folder sumber [$DRIVE_SOURCE]: " INPUT_PATH
 INPUT_PATH="${INPUT_PATH:-$DRIVE_SOURCE}"
