@@ -135,6 +135,15 @@ if os.path.isdir(tests):
     print("[OK] Unit tests worker lulus.", flush=True)
 else:
     raise RuntimeError("Folder tests tidak ditemukan; aplikasi dibatalkan.")
+
+import torch
+if not torch.cuda.is_available():
+    raise RuntimeError("Sesi Colab tidak memiliki CUDA GPU aktif. Buat ulang sesi dengan --gpu T4.")
+gpu_name = torch.cuda.get_device_name(0)
+print("[INFO] GPU terdeteksi: " + gpu_name, flush=True)
+if "T4" not in gpu_name.upper():
+    raise RuntimeError("Sesi ini bukan Tesla T4 (terdeteksi: " + gpu_name + "). Hentikan sesi lalu jalankan ulang agar dibuat T4.")
+
 try:
     import gradio
     print("[OK] Gradio tersedia: " + gradio.__version__, flush=True)
