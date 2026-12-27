@@ -159,9 +159,15 @@ def ensure_rife_backend(cfg):
         repo_dir.parent.mkdir(parents=True, exist_ok=True)
         run(["git", "clone", "--depth", "1", "https://github.com/hzwer/ECCV2022-RIFE.git", str(repo_dir)], "Mengambil source RIFE")
     model_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        import skvideo.io  # noqa: F401
+        import moviepy.editor  # noqa: F401
+    except ImportError:
+        LOG.info("Memasang dependensi video RIFE tanpa mengubah Torch/NumPy...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video", "moviepy==1.0.3"], check=True)
     if not list(model_dir.rglob("*.pkl")):
         LOG.info("Mengunduh model pretrained RIFE resmi ke cache Google Drive...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video", "moviepy==1.0.3"], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown"], check=True)
         archive = model_dir / "rife-models.zip"
         run(["gdown", "--id", "1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE")
         import zipfile
@@ -449,11 +455,11 @@ def process_video(source, cfg):
             rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
             runner = work / "rife_runner.py"
             runner.write_text(
-                "import runpy, sys, numpy as np\\n"
-                "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\\n"
-                "    if not hasattr(np, n): setattr(np, n, v)\\n"
-                "sys.argv = [sys.argv[1]] + sys.argv[2:]\\n"
-                "runpy.run_path(sys.argv[0], run_name='__main__')\\n",
+                "import runpy, sys, numpy as np\n"
+                "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\n"
+                "    if not hasattr(np, n): setattr(np, n, v)\n"
+                "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
                 encoding="utf-8"
             )
             rife_cmd = [sys.executable, str(runner), str(rife_repo / "inference_video.py"),
