@@ -157,8 +157,43 @@ os.environ["ANIME_ENHANCE_OUTPUT_DIR"] = P["output_dir"]
 os.environ["ANIME_ENHANCE_LOG_DIR"] = P["log_dir"]
 print("[INFO] Output Gradio: " + P["output_dir"], flush=True)
 print("[INFO] Log Gradio: " + P["log_dir"], flush=True)
-print("[INFO] Memulai Gradio. Link dan password akan muncul di bawah.", flush=True)
-os.execv(sys.executable, [sys.executable, app])
+print("[INFO] Menyiapkan Gradio sebagai proses mandiri agar tidak bergantung pada koneksi colab exec.", flush=True)
+os.makedirs(P["output_dir"], exist_ok=True)
+os.makedirs(P["log_dir"], exist_ok=True)
+server_log = os.path.join(P["log_dir"], "gradio-server.log")
+pid_file = os.path.join(P["log_dir"], "gradio-server.pid")
+# Reuse a live server instead of launching a duplicate after Termux reconnects.
+try:
+    old_pid = int(open(pid_file, encoding="utf-8").read().strip())
+    os.kill(old_pid, 0)
+    cmdline = open("/proc/" + str(old_pid) + "/cmdline", "rb").read().decode("utf-8", "replace")
+    if app in cmdline:
+        print("[OK] Gradio sudah berjalan sebagai proses mandiri. PID=" + str(old_pid), flush=True)
+        print("[INFO] Log persisten: " + server_log, flush=True)
+        raise SystemExit(0)
+except (OSError, ValueError, ProcessLookupError):
+    pass
+with open(server_log, "a", encoding="utf-8", buffering=1) as server_stream:
+    process = subprocess.Popen(
+        [sys.executable, "-u", app], cwd=dest, env=os.environ.copy(),
+        stdin=subprocess.DEVNULL, stdout=server_stream, stderr=subprocess.STDOUT,
+        start_new_session=True, close_fds=True,
+    )
+temporary_pid = pid_file + ".tmp"
+with open(temporary_pid, "w", encoding="utf-8") as stream:
+    stream.write(str(process.pid))
+os.replace(temporary_pid, pid_file)
+import time
+time.sleep(4)
+if process.poll() is not None:
+    with open(server_log, encoding="utf-8", errors="replace") as stream:
+        tail = stream.readlines()[-60:]
+    raise RuntimeError("Gradio gagal start (exit " + str(process.returncode) + "):\\n" + "".join(tail))
+print("[OK] Gradio berjalan mandiri. PID=" + str(process.pid), flush=True)
+print("[INFO] Server log: " + server_log, flush=True)
+with open(server_log, encoding="utf-8", errors="replace") as stream:
+    tail = stream.readlines()[-60:]
+print("".join(tail), flush=True)
 '''
 source = source.replace("__PAYLOAD__", repr(json.dumps(payload)))
 with open(output, "w", encoding="utf-8") as stream:
