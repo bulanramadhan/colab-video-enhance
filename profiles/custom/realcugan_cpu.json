@@ -1,0 +1,26 @@
+{
+  "upscale": {
+    "enabled": true,
+    "backend": "realcugan",
+    "scale": 2,
+    "noise_level": 0,
+    "tile": 0,
+    "gpu_id": -1
+  },
+  "image": {
+    "denoise_strength": 0.15,
+    "deblur_strength": 0.15,
+    "sharpen_strength": 0.3,
+    "detail_recovery": 0.3,
+    "line_art_strength": 0.2,
+    "brightness": 0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "gamma": 1.0
+  },
+  "temporal": {
+    "interpolation_enabled": true,
+    "interpolation_backend": "ffmpeg_minterpolate",
+    "target_fps": 120
+  }
+}
