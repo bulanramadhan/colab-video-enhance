@@ -19,10 +19,10 @@ Customizable anime-video enhancement pipeline controlled from Termux and execute
 | Safe repository update (clean worktree, fast-forward only) | Implemented |
 | Custom JSON settings and profiles | Implemented |
 | Input video probing and validation | Implemented |
-| FFmpeg frame extraction / audio preservation / output mux | Implemented |
+| FFmpeg frame extraction / audio preservation / output mux | Implemented |\n| Configurable deblur, denoise, sharpening, line-art and color adjustments | Implemented (OpenCV filters) |\n| Motion-compensated interpolation to custom FPS (including 120 FPS) | Implemented via FFmpeg minterpolate (optical flow, not neural AI) |
 | AI model backend integration | Scaffolded; backend selection is explicit and must be installed/verified |
 | Real-CUGAN / Real-ESRGAN / Anime4K production inference | Pending integration and compatibility audit |
-| Temporal denoise and frame interpolation to 120 FPS | Pending |
+| Neural RIFE interpolation and temporal consistency/denoise | Pending |
 | End-to-end quality audit on representative anime samples | Pending |
 
 Do not interpret a successful FFmpeg encode as proof that AI enhancement was applied. The worker reports the selected backend and fails when a requested AI backend is unavailable.
@@ -52,4 +52,4 @@ The default output target is 1080p, 120 FPS, original aspect ratio (no crop), na
 
 ## Limitations
 
-The first foundation milestone establishes the repeatable controller, secure source bootstrap, configuration contract, and media pipeline. AI model weights/backends are separate dependencies and are not silently substituted. Frame interpolation and temporal consistency require dedicated model integration in a later milestone.
+The first foundation milestone establishes the repeatable controller, secure source bootstrap, configuration contract, and media pipeline. AI model weights/backends are separate dependencies and are not silently substituted. The current 120 FPS path uses FFmpeg motion-compensated optical-flow interpolation, not a neural RIFE model. Neural interpolation and temporal consistency remain a later milestone. Real-ESRGAN inference requires its Python dependencies and compatible Colab runtime; this integration still needs a full runtime test.
