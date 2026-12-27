@@ -645,6 +645,30 @@ def process_video(source, cfg):
             shutil.rmtree(work, ignore_errors=True)
 
 
+def normalize_drive_paths(cfg):
+    """Accept both Colab Drive mount spellings: MyDrive and My Drive."""
+    roots = (Path("/content/drive/MyDrive"), Path("/content/drive/My Drive"))
+    existing = next((root for root in roots if root.exists()), None)
+    if existing is None:
+        return
+    def normalize(value):
+        if not value:
+            return value
+        raw = str(value)
+        for root in roots:
+            root_text = str(root)
+            if raw == root_text or raw.startswith(root_text + os.sep):
+                suffix = raw[len(root_text):]
+                return str(existing) + suffix
+        return raw
+    cfg.setdefault("input", {})["path"] = normalize(cfg.get("input", {}).get("path", ""))
+    cfg.setdefault("output", {})["directory"] = normalize(cfg.get("output", {}).get("directory", ""))
+    runtime = cfg.setdefault("runtime", {})
+    for key in ("log_dir", "profile_dir", "model_dir", "rife_model_dir"):
+        if runtime.get(key):
+            runtime[key] = normalize(runtime[key])
+
+
 def main():
     parser = argparse.ArgumentParser(description="Custom anime video enhancement worker")
     parser.add_argument("--config", help="Path to JSON configuration")
@@ -653,6 +677,7 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args)
+    normalize_drive_paths(cfg)
     validate_config(cfg)
     log_dir = cfg.get("runtime", {}).get("log_dir")
     if log_dir:
