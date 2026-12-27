@@ -256,7 +256,8 @@ class RealESRGANBackend:
             raise RuntimeError(
                 "Backend Real-ESRGAN belum siap. Dependensi yang dibutuhkan: "
                 "realesrgan, basicsr, opencv-python-headless. "
-                "Pemasangan otomatis backend akan ditambahkan setelah audit kompatibilitas Colab. "
+                "Pastikan runtime Colab menggunakan pasangan Torch/torchvision yang kompatibel; "
+                "worker tidak mengganti stack CUDA bawaan. "
                 f"Detail: {exc}"
             ) from exc
         self.torch = torch
