@@ -26,6 +26,7 @@ run_visible() {
 for command_name in colab python; do
     command -v "$command_name" >/dev/null 2>&1 || { echo "[ERROR] Perintah $command_name tidak ditemukan."; exit 1; }
 done
+bash -n "$SCRIPT_DIR/anime_enhance.sh" || { echo "[ERROR] Sintaks controller shell tidak valid."; exit 1; }
 
 [[ -f "$ENV_FILE" ]] || { echo "[ERROR] .env tidak ditemukan. Salin .env.example menjadi .env."; exit 1; }
 chmod 600 "$ENV_FILE" 2>/dev/null || true
@@ -93,7 +94,11 @@ runtime = data.setdefault("runtime", {})
 runtime["log_dir"] = log_dir
 runtime["profile_dir"] = profile_dir
 runtime["model_dir"] = model_dir
-if profile.strip(): runtime["profile"] = profile.strip()
+if profile.strip():
+    import re
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", profile.strip()) or profile.strip() in (".", ".."):
+        raise SystemExit("Nama profil hanya boleh berisi huruf, angka, titik, garis bawah, dan tanda hubung.")
+    runtime["profile"] = profile.strip()
 with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
 print("[OK] Konfigurasi proses disiapkan.")
 PY
