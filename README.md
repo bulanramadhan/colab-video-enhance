@@ -48,6 +48,7 @@ The controller asks for a profile name stored in `DRIVE_PROFILE_DIR`. For exampl
 - `balanced` — Real-ESRGAN, restrained image filters, optical-flow interpolation.
 - `rife_120fps` — Real-ESRGAN with neural RIFE 120 FPS interpolation.
 - `realcugan_cpu` — Real-CUGAN CPU profile.
+- `anime4kcpp_rife` — Anime4KCPP v3.2 CNN upscaling with RIFE 120 FPS interpolation.
 
 Profiles are ordinary editable JSON files. Copy or edit the templates under `profiles/custom/` into the Drive profile folder. Nested objects merge recursively. The active job's input path, output path, log directory, profile directory and model cache are applied after the profile so a profile cannot redirect the current job.
 
