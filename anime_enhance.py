@@ -1104,18 +1104,17 @@ def source_meets_target(info, target):
 
 
 def should_skip_upscale(info, target):
-    """Skip SR only when the source is strictly larger than the requested canvas.
+    """Skip SR when the source already fits, except at its exact native canvas.
 
     At an exact source-size target, Real-ESRGAN is still useful as a restoration
     pass: it reconstructs at higher internal resolution and the pipeline then
     downsamples back to the requested native dimensions.
     """
-    return (
-        source_meets_target(info, target)
-        and info["width"] >= int(target["width"])
-        and info["height"] >= int(target["height"])
-        and (info["width"] > int(target["width"]) or info["height"] > int(target["height"]))
+    exact_native_size = (
+        info["width"] == int(target["width"])
+        and info["height"] == int(target["height"])
     )
+    return source_meets_target(info, target) and not exact_native_size
 
 
 def process_video(source, cfg):
