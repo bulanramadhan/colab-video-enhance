@@ -10,6 +10,14 @@ Configurable anime-video enhancement pipeline controlled from Termux and execute
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
 - **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Pipe-based jobs avoid temporary PNG frame sequences; RIFE uses a temporary NVENC MP4 intermediate under `/content`.
 
+## Browser refresh recovery
+
+Gradio job state is atomically persisted in Google Drive at `log-gradio-ui/gradio-job-state.json`. The enhancement subprocess is owned by a background server thread rather than the browser's streaming connection, so refreshing the page or temporarily losing the phone connection does not stop the worker or block its output pipe.
+
+When the page is opened again, the latest status, percentage, ETA, recent logs, and completed output are restored. A lightweight timer refreshes the view every three seconds. Refreshing the page does not submit a second enhancement job; Stop continues to control the active worker while the Colab runtime remains alive.
+
+This protects against browser refresh/disconnection, not a stopped or reset Colab runtime.
+
 ## Feature status
 
 Implementation and automated preflight tests are committed. The first full Colab execution and sample-based visual-quality audit still require a real Colab session; code presence is not proof of runtime success or image quality.
