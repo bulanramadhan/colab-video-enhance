@@ -258,3 +258,21 @@ def migrate_legacy_state(state: dict[str, Any]) -> None:
         _event(db, job_id, "Riwayat status JSON lama diimpor ke SQLite.")
         db.execute("INSERT INTO metadata(key, value) VALUES('legacy_state_imported', '1')")
         _backup(db)
+
+
+def set_queue_paused(paused: bool) -> None:
+    value = "1" if paused else "0"
+    with _DB_LOCK, _connect() as db:
+        db.execute(
+            "INSERT INTO metadata(key, value) VALUES('queue_paused', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (value,),
+        )
+        _event(db, None, "Antrean dijeda." if paused else "Antrean dilanjutkan.")
+        _backup(db)
+
+
+def is_queue_paused() -> bool:
+    with _DB_LOCK, _connect() as db:
+        row = db.execute("SELECT value FROM metadata WHERE key='queue_paused'").fetchone()
+        return bool(row and row["value"] == "1")
