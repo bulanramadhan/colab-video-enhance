@@ -176,7 +176,7 @@ def build_job_config(
         container="mp4",
         video_codec=codec,
         crf=int(crf),
-        preset="p2" if codec.endswith("_nvenc") and preset == "Cepat" else "p4",
+        preset="veryfast" if preset == "Cepat" else "fast",
         overwrite=True,
         keep_subtitles=True,
         audio_mode="copy",
