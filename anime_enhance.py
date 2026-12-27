@@ -433,7 +433,7 @@ def make_backend(cfg):
 def temporal_stabilize(current, previous, settings):
     denoise = float(settings.get("temporal_denoise_strength", 0))
     consistency = float(settings.get("temporal_consistency_strength", 0))
-    strength = max(denoise, consistency)
+    strength = min(0.65, denoise * 0.5 + consistency)
     if previous is None or strength <= 0 or previous.shape != current.shape:
         return current
     prev_gray = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
