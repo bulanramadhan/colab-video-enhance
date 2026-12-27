@@ -121,7 +121,7 @@ Path(script).write_text(
     encoding="utf-8"
 )
 PY
-colab exec -s "$SESSION_NAME" -f "$TMP_DIR/prepare_drive.py" --timeout 0
+timeout 120s colab exec -s "$SESSION_NAME" -f "$TMP_DIR/prepare_drive.py" --timeout 90
 
 read -r -p "Video/folder sumber [$DRIVE_SOURCE]: " INPUT_PATH
 INPUT_PATH="${INPUT_PATH:-$DRIVE_SOURCE}"
