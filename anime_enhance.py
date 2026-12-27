@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Colab worker for configurable anime video enhancement.
+
+AI upscaling uses the Real-ESRGAN Python API when enabled. Temporal interpolation
+is deliberately fail-closed until a compatible RIFE adapter is installed.
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import logging
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+try:
+    import cv2
+    import numpy as np
+except ImportError as exc:
+    raise RuntimeError("OpenCV and NumPy are required. Install opencv-python-headless and numpy.") from exc
+
+LOG = logging.getLogger("anime_enhance")
+DEFAULT_CONFIG = Path(__file__).parent / "config" / "default.json"
+
+
+def deep_merge(base, override):
+    result = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = value
+    return result
+
+
+def load_config(args):
+    with open(DEFAULT_CONFIG, encoding="utf-8") as f:
+        config = json.load(f)
+    if args.config:
+        with open(args.config, encoding="utf-8") as f:
+            config = deep_merge(config, json.load(f))
+    if args.profile:
+        profile = Path(args.profile)
+        if not profile.is_file():
+            profile = Path(__file__).parent / "profiles" / "custom" / (args.profile + ".json")
+        with open(profile, encoding="utf-8") as f:
+            config = deep_merge(config, json.load(f))
+    if args.config_json:
+        config = deep_merge(config, json.loads(args.config_json))
+    return config
+
+
+def run(cmd, label):
+    LOG.info("%s", label)
+    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if proc.returncode:
+        tail = "\n".join(proc.stdout.splitlines()[-35:])
+        raise RuntimeError(f"{label} gagal (exit {proc.returncode}).\n{tail}")
+    return proc.stdout
+
+
+def require_tools():
+    missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
+    if missing:
+        LOG.info("Memasang FFmpeg...")
+        subprocess.run(["apt-get", "update", "-qq"], check=True)
+        subprocess.run(["apt-get", "install", "-y", "-qq", "ffmpeg"], check=True)
+    for name in ("ffmpeg", "ffprobe"):
+        if shutil.which(name) is None:
+            raise RuntimeError(f"{name} tidak tersedia setelah instalasi.")
+
+
+def gpu_report():
+    LOG.info("Python: %s", sys.version.split()[0])
+    try:
+        import torch
+        if torch.cuda.is_available():
+            p = torch.cuda.get_device_properties(0)
+            LOG.info("GPU: %s | VRAM %.1f GiB | CUDA %s", p.name, p.total_memory / 1024**3, torch.version.cuda)
+        else:
+            LOG.warning("CUDA GPU tidak tersedia; Real-ESRGAN GPU inference tidak dapat berjalan.")
+    except Exception as exc:
+        LOG.warning("Informasi PyTorch/GPU tidak tersedia: %s", exc)
+
+
+def probe(path):
+    raw = run(["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)], "Menganalisis video")
+    data = json.loads(raw)
+    video = next((s for s in data.get("streams", []) if s.get("codec_type") == "video"), None)
+    if not video:
+        raise RuntimeError(f"Video stream tidak ditemukan: {path}")
+    def rate(value):
+        if not value or value == "0/0":
+            return 0.0
+        a, _, b = value.partition("/")
+        return float(a) / float(b or 1)
+    return {
+        "width": int(video.get("width", 0)),
+        "height": int(video.get("height", 0)),
+        "fps": rate(video.get("avg_frame_rate") or video.get("r_frame_rate")),
+        "duration": float(data.get("format", {}).get("duration", 0) or 0),
+        "has_audio": any(s.get("codec_type") == "audio" for s in data.get("streams", [])),
+    }
+
+
+class RealESRGANBackend:
+    def __init__(self, settings, device):
+        try:
+            import torch
+            from basicsr.archs.rrdbnet_arch import RRDBNet
+            from realesrgan import RealESRGANer
+        except Exception as exc:
+            raise RuntimeError(
+                "Backend Real-ESRGAN belum siap. Dependensi yang dibutuhkan: "
+                "realesrgan, basicsr, opencv-python-headless. "
+                "Pemasangan otomatis backend akan ditambahkan setelah audit kompatibilitas Colab. "
+                f"Detail: {exc}"
+            ) from exc
+        self.torch = torch
+        model_name = settings.get("model", "RealESRGAN_x4plus_anime_6B")
+        if model_name != "RealESRGAN_x4plus_anime_6B":
+            raise ValueError(f"Model belum didukung adapter ini: {model_name}")
+        self.scale = int(settings.get("scale", 4))
+        model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=6, num_grow_ch=32, scale=4)
+        weight_dir = Path("/content/AnimeEnhancerModels")
+        weight_dir.mkdir(parents=True, exist_ok=True)
+        weight = weight_dir / (model_name + ".pth")
+        if not weight.exists():
+            url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/RealESRGAN_x4plus_anime_6B.pth"
+            run(["wget", "-q", "--show-progress", "-O", str(weight), url], "Mengunduh bobot Real-ESRGAN anime")
+        if not torch.cuda.is_available() and device != "cpu":
+            raise RuntimeError("CUDA tidak tersedia. Pilih processing.device=cpu secara eksplisit atau aktifkan GPU Colab.")
+        self.engine = RealESRGANer(
+            scale=4, model_path=str(weight), model=model,
+            tile=int(settings.get("tile", 256)),
+            tile_pad=int(settings.get("tile_pad", 10)),
+            pre_pad=int(settings.get("pre_pad", 0)),
+            half=bool(settings.get("half_precision", True)) and torch.cuda.is_available(),
+            device=torch.device("cuda" if torch.cuda.is_available() and device != "cpu" else "cpu"),
+        )
+
+    def enhance(self, frame):
+        result, _ = self.engine.enhance(frame, outscale=self.scale)
+        return result
+
+
+def postprocess(frame, settings):
+    image = settings
+    denoise = float(image.get("denoise_strength", 0))
+    if denoise > 0:
+        strength = max(1, min(30, round(denoise * 30)))
+        frame = cv2.fastNlMeansDenoisingColored(frame, None, strength, strength, 7, 21)
+    sharpen = float(image.get("sharpen_strength", 0)) + float(image.get("detail_recovery", 0)) * 0.5
+    if sharpen > 0:
+        amount = min(2.5, sharpen * 2.0)
+        blur = cv2.GaussianBlur(frame, (0, 0), 1.2)
+        frame = cv2.addWeighted(frame, 1.0 + amount, blur, -amount, 0)
+    contrast = float(image.get("contrast", 1.0))
+    brightness = float(image.get("brightness", 0.0)) * 255
+    if contrast != 1.0 or brightness:
+        frame = cv2.convertScaleAbs(frame, alpha=contrast, beta=brightness)
+    saturation = float(image.get("saturation", 1.0))
+    gamma = float(image.get("gamma", 1.0))
+    if saturation != 1.0 or gamma != 1.0:
+        hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
+        hsv[:, :, 1] = np.clip(hsv[:, :, 1].astype(np.float32) * saturation, 0, 255).astype(np.uint8)
+        frame = cv2.cvtColor(hsv, cv2.COLOR_HSV2BGR)
+        if gamma > 0 and gamma != 1.0:
+            lut = np.clip(((np.arange(256) / 255.0) ** (1.0 / gamma)) * 255, 0, 255).astype(np.uint8)
+            frame = cv2.LUT(frame, lut)
+    return frame
+
+
+def make_backend(cfg):
+    settings = cfg["upscale"]
+    if not settings.get("enabled", True):
+        return None
+    backend = settings.get("backend", "realesrgan").lower()
+    if backend == "realesrgan":
+        return RealESRGANBackend(settings, cfg["processing"].get("device", "auto"))
+    raise ValueError(f"Backend AI tidak dikenal atau belum tersedia: {backend}")
+
+
+def process_video(source, cfg):
+    info = probe(source)
+    LOG.info("Input: %s | %dx%d | %.3f FPS | %.1fs", source.name, info["width"], info["height"], info["fps"], info["duration"])
+    temporal = cfg["temporal"]
+    if temporal.get("interpolation_enabled") and info["fps"] and float(temporal.get("target_fps", 120)) > info["fps"] + 0.01:
+        raise RuntimeError("Frame interpolation diminta tetapi adapter RIFE belum tersedia. Matikan temporal.interpolation_enabled untuk mempertahankan FPS asli; RIFE akan diintegrasikan pada milestone berikutnya.")
+    backend = make_backend(cfg)
+    out_dir = Path(cfg["output"].get("directory") or source.parent)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    suffix = cfg["output"].get("suffix", "_enhanced")
+    container = cfg["output"].get("container", "mp4")
+    output = out_dir / f"{source.stem}{suffix}.{container}"
+    if output.exists() and not cfg["output"].get("overwrite", False):
+        raise FileExistsError(f"Output sudah ada (overwrite=false): {output}")
+    work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
+    try:
+        frames_in, frames_out = work / "input", work / "output"
+        frames_in.mkdir(); frames_out.mkdir()
+        run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(source), "-map", "0:v:0", "-vsync", "0", str(frames_in / "%08d.png")], "Mengekstrak frame")
+        files = sorted(frames_in.glob("*.png"))
+        limit = int(cfg["processing"].get("max_frames", 0))
+        if limit > 0:
+            files = files[:limit]
+        if not files:
+            raise RuntimeError("Tidak ada frame yang berhasil diekstrak.")
+        LOG.info("Memproses %d frame...", len(files))
+        target = cfg["target"]
+        for index, path in enumerate(files, 1):
+            frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
+            if frame is None:
+                raise RuntimeError(f"Gagal membaca frame: {path.name}")
+            if backend:
+                frame = backend.enhance(frame)
+            frame = postprocess(frame, cfg["image"])
+            tw, th = int(target["width"]), int(target["height"])
+            if target.get("preserve_aspect_ratio", True):
+                scale = min(tw / frame.shape[1], th / frame.shape[0])
+                nw, nh = max(1, round(frame.shape[1] * scale)), max(1, round(frame.shape[0] * scale))
+                frame = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LANCZOS4)
+                canvas = np.zeros((th, tw, 3), dtype=np.uint8)
+                x, y = (tw - nw) // 2, (th - nh) // 2
+                canvas[y:y+nh, x:x+nw] = frame
+                frame = canvas
+            else:
+                if target.get("crop", False):
+                    raise ValueError("crop=true tidak didukung; desain default mempertahankan seluruh gambar.")
+                frame = cv2.resize(frame, (tw, th), interpolation=cv2.INTER_LANCZOS4)
+            dest = frames_out / path.name
+            if not cv2.imwrite(str(dest), frame):
+                raise RuntimeError(f"Gagal menulis frame: {dest.name}")
+            if index == 1 or index == len(files) or index % 25 == 0:
+                LOG.info("Frame %d/%d (%.1f%%)", index, len(files), index * 100 / len(files))
+        fps = info["fps"] or 24.0
+        video_codec = cfg["output"].get("video_codec", "libx265")
+        cmd = ["ffmpeg", "-hide_banner", "-y" if cfg["output"].get("overwrite") else "-n", "-framerate", f"{fps:.8f}", "-i", str(frames_out / "%08d.png"), "-i", str(source), "-map", "0:v:0", "-map", "1:a?", "-c:v", video_codec, "-preset", str(cfg["output"].get("preset", "slow")), "-crf", str(cfg["output"].get("crf", 18)), "-pix_fmt", str(cfg["output"].get("pixel_format", "yuv420p"))]
+        if cfg["output"].get("audio_mode", "copy") == "copy":
+            cmd += ["-c:a", "copy"]
+        else:
+            cmd += ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")]
+        cmd += ["-movflags", "+faststart", str(output)]
+        run(cmd, "Menyusun video dan mempertahankan audio")
+        LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
+    finally:
+        if cfg["processing"].get("keep_temp"):
+            LOG.info("Temporary frames disimpan: %s", work)
+        else:
+            shutil.rmtree(work, ignore_errors=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Custom anime video enhancement worker")
+    parser.add_argument("--config", help="Path to JSON configuration")
+    parser.add_argument("--profile", help="Profile name or JSON path")
+    parser.add_argument("--config-json", help="Runtime JSON configuration supplied by controller")
+    args = parser.parse_args()
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
+    cfg = load_config(args)
+    source = Path(cfg["input"].get("path", "")).expanduser()
+    if not source.exists():
+        raise FileNotFoundError(f"Input tidak ditemukan: {source}")
+    if not os.path.isdir("/content"):
+        raise RuntimeError("Worker ini harus dijalankan di Google Colab.")
+    if not os.path.ismount("/content/drive"):
+        raise RuntimeError("Google Drive belum ter-mount.")
+    require_tools()
+    gpu_report()
+    if source.is_file():
+        videos = [source]
+    else:
+        extensions = {e.lower() for e in cfg["input"].get("extensions", [])}
+        iterator = source.rglob("*") if cfg["input"].get("recursive") else source.iterdir()
+        videos = sorted(p for p in iterator if p.is_file() and p.suffix.lower() in extensions)
+    if not videos:
+        raise RuntimeError(f"Tidak ada video yang ditemukan di {source}")
+    LOG.info("Jumlah video: %d", len(videos))
+    start = time.time()
+    for index, video in enumerate(videos, 1):
+        LOG.info("========== VIDEO %d/%d ==========", index, len(videos))
+        process_video(video, cfg)
+    LOG.info("Semua video selesai dalam %.1f detik.", time.time() - start)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        logging.exception("Enhancement gagal: %s", exc)
+        sys.exit(1)
