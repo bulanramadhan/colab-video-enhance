@@ -433,6 +433,7 @@ def _run_job_background(
             progress = 0.0
             eta = "Menghitung..."
             status = "Memproses..."
+            last_state_write = 0.0
             assert process.stdout is not None
             for raw_line in process.stdout:
                 line = raw_line.rstrip()
@@ -453,7 +454,10 @@ def _run_job_background(
                     status = "Finalisasi audio/video..."
                 if STOP_REQUESTED.is_set():
                     status = "Permintaan Stop diterima..."
-                save_job_state(status, progress, eta, "\n".join(log_lines))
+                now = time.monotonic()
+                if now - last_state_write >= 2.0:
+                    save_job_state(status, progress, eta, "\n".join(log_lines))
+                    last_state_write = now
             return_code = process.wait()
             with STATE_LOCK:
                 ACTIVE_PROCESS = None
