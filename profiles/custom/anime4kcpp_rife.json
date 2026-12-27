@@ -1,0 +1,27 @@
+{
+  "upscale": {
+    "enabled": true,
+    "backend": "anime4kcpp",
+    "model": "acnet-legacy-gan",
+    "processor": "cpu",
+    "device_id": 0,
+    "scale": 2,
+    "threads": 2
+  },
+  "image": {
+    "denoise_strength": 0.15,
+    "deblur_strength": 0.15,
+    "sharpen_strength": 0.3,
+    "detail_recovery": 0.3,
+    "line_art_strength": 0.2,
+    "brightness": 0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "gamma": 1.0
+  },
+  "temporal": {
+    "interpolation_enabled": true,
+    "interpolation_backend": "rife",
+    "target_fps": 120
+  }
+}
