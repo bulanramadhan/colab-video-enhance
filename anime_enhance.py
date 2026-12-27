@@ -126,13 +126,29 @@ def validate_config(cfg):
             raise ValueError(f"temporal.{key} harus berada pada rentang 0-1.")
 
 
-def run(cmd, label, cwd=None, env=None):
+def run(cmd, label, cwd=None, env=None, stream=False):
     LOG.info("%s", label)
-    proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if proc.returncode:
-        tail = "\n".join(proc.stdout.splitlines()[-35:])
-        raise RuntimeError(f"{label} gagal (exit {proc.returncode}).\n{tail}")
-    return proc.stdout
+    if stream:
+        lines = []
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, bufsize=1)
+        assert proc.stdout is not None
+        for line in proc.stdout:
+            line = line.rstrip()
+            if line:
+                lines.append(line)
+                if len(lines) > 35:
+                    lines.pop(0)
+                LOG.info("%s", line)
+        code = proc.wait()
+        output = "\n".join(lines)
+    else:
+        proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        code, output = proc.returncode, proc.stdout
+    if code:
+        tail = "\n".join(output.splitlines()[-35:])
+        raise RuntimeError(f"{label} gagal (exit {code}).\n{tail}")
+    return output
 
 
 def ensure_python_dependencies():
@@ -186,7 +202,7 @@ def ensure_rife_backend(cfg):
         if repo_dir.exists() and any(repo_dir.iterdir()):
             raise RuntimeError(f"Folder RIFE ada tetapi bukan checkout yang valid: {repo_dir}")
         repo_dir.parent.mkdir(parents=True, exist_ok=True)
-        run(["git", "clone", "--depth", "1", "https://github.com/hzwer/ECCV2022-RIFE.git", str(repo_dir)], "Mengambil source RIFE")
+        run(["git", "clone", "--depth", "1", "https://github.com/hzwer/ECCV2022-RIFE.git", str(repo_dir)], "Mengambil source RIFE", stream=True)
     model_dir.mkdir(parents=True, exist_ok=True)
     try:
         import skvideo.io  # noqa: F401
@@ -198,7 +214,7 @@ def ensure_rife_backend(cfg):
         LOG.info("Mengunduh model pretrained RIFE resmi ke cache Google Drive...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown"], check=True)
         archive = model_dir / "rife-models.zip"
-        run(["gdown", "--fuzzy", "https://drive.google.com/uc?id=1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE")
+        run(["gdown", "--fuzzy", "https://drive.google.com/uc?id=1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE", stream=True)
         import zipfile
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(model_dir)
@@ -284,7 +300,7 @@ class RealESRGANBackend:
             url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth"
             temporary = weight.with_suffix(".pth.part")
             temporary.unlink(missing_ok=True)
-            run(["wget", "-q", "--show-progress", "-O", str(temporary), url], "Mengunduh bobot Real-ESRGAN anime")
+            run(["wget", "-q", "--show-progress", "-O", str(temporary), url], "Mengunduh bobot Real-ESRGAN anime", stream=True)
             if not temporary.exists() or temporary.stat().st_size < 1_000_000:
                 temporary.unlink(missing_ok=True)
                 raise RuntimeError("File bobot Real-ESRGAN tidak lengkap; unduhan dibatalkan.")
@@ -321,12 +337,12 @@ class Anime4KCPPBackend:
             build = Path("/content/Anime4KCPP-build")
             if not (source / "CMakeLists.txt").is_file():
                 run(["git", "clone", "--depth", "1", "--branch", "v3.2.0",
-                     "https://github.com/TianZerL/Anime4KCPP.git", str(source)], "Mengambil source Anime4KCPP")
+                     "https://github.com/TianZerL/Anime4KCPP.git", str(source)], "Mengambil source Anime4KCPP", stream=True)
             run(["cmake", "-S", str(source), "-B", str(build),
                  "-DAC_CORE_WITH_OPENCL=OFF", "-DAC_CORE_WITH_CUDA=OFF",
                  "-DAC_BUILD_CLI=ON", "-DAC_BUILD_GUI=OFF", "-DAC_BUILD_VIDEO=OFF",
-                 "-DCMAKE_BUILD_TYPE=Release"], "Mengonfigurasi Anime4KCPP")
-            run(["cmake", "--build", str(build), "--config", "Release", "-j2"], "Membangun Anime4KCPP")
+                 "-DCMAKE_BUILD_TYPE=Release"], "Mengonfigurasi Anime4KCPP", stream=True)
+            run(["cmake", "--build", str(build), "--config", "Release", "-j2"], "Membangun Anime4KCPP", stream=True)
             build_bin = build / "bin"
             if not build_bin.is_dir():
                 raise RuntimeError("Folder hasil build Anime4KCPP tidak ditemukan.")
@@ -360,7 +376,7 @@ class Anime4KCPPBackend:
                    "-o", *[str(path) for path in outputs],
                    "-m", self.model, "-p", self.processor, "-d", str(self.device),
                    "-f", str(self.factor), "-t", str(self.threads)]
-            run(cmd, f"Anime4KCPP batch {offset + 1}-{offset + len(chunk)}", cwd=str(self.binary.parent))
+            run(cmd, f"Anime4KCPP batch {offset + 1}-{offset + len(chunk)}", cwd=str(self.binary.parent), stream=True)
             missing = [str(path) for path in outputs if not path.is_file()]
             if missing:
                 raise RuntimeError("Anime4KCPP tidak menghasilkan seluruh frame: " + ", ".join(missing[:5]))
@@ -392,7 +408,7 @@ class RealCUGANBackend:
             subprocess.run(["apt-get", "install", "-y", "-qq", "unzip", "libvulkan1", "libgomp1"], check=True)
             archive = cache / "realcugan-linux.zip"
             url = "https://github.com/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
-            run(["wget", "-q", "--show-progress", "-O", str(archive), url], "Mengunduh Real-CUGAN")
+            run(["wget", "-q", "--show-progress", "-O", str(archive), url], "Mengunduh Real-CUGAN", stream=True)
             import zipfile
             with zipfile.ZipFile(archive) as zf:
                 zf.extractall(cache)
@@ -424,7 +440,7 @@ class RealCUGANBackend:
         cmd = [str(self.binary), "-i", str(input_dir), "-o", str(output_dir),
                "-m", str(self.model_dir), "-s", str(self.scale), "-n", str(self.noise),
                "-t", str(self.tile), "-g", str(self.gpu)]
-        run(cmd, "Real-CUGAN batch inference", cwd=str(self.binary.parent))
+        run(cmd, "Real-CUGAN batch inference", cwd=str(self.binary.parent), stream=True)
         missing = [str(output_dir / path.name) for path in files if not (output_dir / path.name).is_file()]
         if missing:
             raise RuntimeError("Real-CUGAN tidak menghasilkan seluruh frame: " + ", ".join(missing[:5]))
@@ -676,7 +692,7 @@ def process_video(source, cfg):
             rife_env = os.environ.copy()
             if cfg["processing"].get("device", "auto") == "cpu":
                 rife_env["ANIME_RIFE_FORCE_CPU"] = "1"
-            run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo), env=rife_env)
+            run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo), env=rife_env, stream=True)
             mux = ["ffmpeg", "-hide_banner", "-y", "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
                    "-vf", f"fps={target_fps:g}"]
