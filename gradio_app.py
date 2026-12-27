@@ -98,7 +98,7 @@ def load_profile(name: str) -> dict:
 
 def preset_values(preset: str):
     if preset == "Cepat":
-        return 1280, 720, 30, False, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "h264_nvenc"
+        return 1280, 720, 30, True, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "h264_nvenc"
     if preset == "Bagus":
         return 1920, 1080, 60, True, True, 0.0, 0.20, 0.25, 0.15, 0.10, 0.15, "hevc_nvenc"
     return 1920, 1080, 60, True, False, 0.0, 0.15, 0.20, 0.10, 0.05, 0.08, "h264_nvenc"
@@ -475,7 +475,7 @@ def make_app():
             height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
             fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output / batas sampling")
         with gr.Row():
-            enable_upscale = gr.Checkbox(value=False, label="AI upscaling (realesr-animevideov3 CUDA)")
+            enable_upscale = gr.Checkbox(value=True, label="AI upscaling (realesr-animevideov3 CUDA; otomatis skip bila tidak perlu)")
             enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
             preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
         with gr.Accordion("Lanjutan", open=False):
