@@ -114,6 +114,77 @@ def list_videos() -> list[str]:
     )
 
 
+def probe_source_video(filename: str) -> dict:
+    """Read native dimensions and average frame rate without changing the source."""
+    if not filename:
+        raise ValueError("Pilih video terlebih dahulu.")
+    source = (SOURCE_DIR / Path(filename).name).resolve()
+    if source.parent != SOURCE_DIR.resolve() or not source.is_file():
+        raise FileNotFoundError("Video tidak ditemukan di folder source.")
+    command = [
+        "ffprobe", "-v", "error", "-select_streams", "v:0",
+        "-show_entries", "stream=width,height,avg_frame_rate,r_frame_rate",
+        "-of", "json", str(source),
+    ]
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, text=True, timeout=30)
+        streams = json.loads(result.stdout).get("streams", [])
+        if not streams:
+            raise ValueError("Video tidak memiliki stream gambar.")
+        stream = streams[0]
+        rate = stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "0/1"
+        numerator, _, denominator = rate.partition("/")
+        fps_value = float(numerator) / float(denominator or 1)
+        width_value, height_value = int(stream["width"]), int(stream["height"])
+    except FileNotFoundError:
+        # OpenCV is already a worker dependency; use it if ffprobe is not on PATH.
+        import cv2
+        capture = cv2.VideoCapture(str(source))
+        try:
+            width_value = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+            height_value = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            fps_value = float(capture.get(cv2.CAP_PROP_FPS))
+        finally:
+            capture.release()
+    if width_value < 2 or height_value < 2 or fps_value <= 0:
+        raise ValueError("Metadata resolusi/FPS video tidak dapat dibaca.")
+    return {"width": width_value, "height": height_value, "fps": fps_value}
+
+
+def source_defaults_for_ui(filename: str):
+    """Return native source settings for the three output controls and a status note."""
+    try:
+        info = probe_source_video(filename)
+        fps_value = round(float(info["fps"]), 3)
+        note = (
+            f"**Default mengikuti video sumber:** {info['width']} × {info['height']} "
+            f"· {fps_value:g} FPS. Enhancement tidak mengubah resolusi/FPS kecuali Anda mengedit nilainya "
+            "atau mengaktifkan interpolasi."
+        )
+        return (
+            gr.update(value=info["width"]),
+            gr.update(value=info["height"]),
+            gr.update(value=fps_value),
+            note,
+        )
+    except Exception as exc:
+        return (
+            gr.update(), gr.update(), gr.update(),
+            f"**Metadata video tidak terbaca:** {type(exc).__name__}: {exc}",
+        )
+
+
+def apply_preset_for_video(preset: str, filename: str):
+    """Apply quality-only preset values while keeping native source dimensions/FPS."""
+    values = list(preset_values(preset))
+    if filename:
+        info = probe_source_video(filename)
+        values[0], values[1], values[2] = (
+            info["width"], info["height"], round(float(info["fps"]), 3)
+        )
+    return (*values, f"Preset {preset} diterapkan; resolusi dan FPS mengikuti video sumber.")
+
+
 def list_profiles() -> list[str]:
     names = {"(Tanpa profil)"}
     for root in (PROFILE_DIR, REPO_DIR / "profiles" / "custom"):
@@ -306,7 +377,7 @@ def build_job_config(
     profile_name: str,
     width: int,
     height: int,
-    fps: int,
+    fps: float,
     enable_upscale: bool,
     enable_interpolation: bool,
     denoise: float,
@@ -343,7 +414,7 @@ def build_job_config(
         audio_mode="copy",
     )
     config.setdefault("target", {}).update(
-        width=int(width), height=int(height), fps=int(fps),
+        width=int(width), height=int(height), fps=float(fps),
         preserve_aspect_ratio=bool(preserve_aspect), crop=False,
     )
     config.setdefault("upscale", {}).update(
@@ -364,7 +435,7 @@ def build_job_config(
     config.setdefault("temporal", {}).update(
         interpolation_enabled=bool(enable_interpolation),
         interpolation_backend="rife",
-        target_fps=int(fps),
+        target_fps=float(fps),
         temporal_denoise_strength=float(temporal_denoise),
         temporal_consistency_strength=float(temporal_consistency),
         half_precision=bool(fp16),
@@ -655,7 +726,7 @@ def save_profile(
         raise gr.Error("Nama profil hanya boleh berisi huruf, angka, titik, garis bawah, dan tanda hubung.")
     profile = {
         "target": {
-            "width": int(width), "height": int(height), "fps": int(fps),
+            "width": int(width), "height": int(height), "fps": float(fps),
             "preserve_aspect_ratio": bool(preserve_aspect), "crop": False,
         },
         "upscale": {
@@ -670,7 +741,7 @@ def save_profile(
         },
         "temporal": {
             "interpolation_enabled": bool(enable_interpolation),
-            "interpolation_backend": "rife", "target_fps": int(fps),
+            "interpolation_backend": "rife", "target_fps": float(fps),
             "temporal_denoise_strength": float(temporal_denoise),
             "temporal_consistency_strength": float(temporal_consistency),
             "half_precision": bool(fp16),
@@ -736,6 +807,10 @@ def make_app():
     if restored_output and not Path(restored_output).is_file():
         restored_output = None
     profiles = list_profiles()
+    initial_source = videos[0] if videos else None
+    initial_metadata = probe_source_video(initial_source) if initial_source else {
+        "width": 1280, "height": 720, "fps": 30.0
+    }
 
     custom_css = """
     /* Mobile-first layout: comfortable touch targets and no forced horizontal layout. */
@@ -822,15 +897,26 @@ def make_app():
 
             with gr.Tab("Enhancement", id="enhance"):
                 gr.Markdown("### Pengaturan enhancement")
-                gr.Markdown("Pilih preset sebagai titik awal, lalu sesuaikan resolusi, FPS, dan filter.")
+                gr.Markdown("Model AI: **Real-ESRGAN realesr-animevideov3** (SRVGG compact, CUDA FP16 + batch). "
+                            "Nilai awal resolusi dan FPS otomatis mengikuti video sumber.")
                 with gr.Row():
                     preset = gr.Radio(["Cepat", "Seimbang", "Bagus"], value="Cepat", label="Preset kualitas")
                     profile = gr.Dropdown(choices=profiles, value="(Tanpa profil)", label="Muat profil", scale=2)
                 profile_notice = gr.Markdown("Profil menjadi nilai dasar; kontrol di halaman ini menjadi nilai akhir.")
                 with gr.Row():
-                    width = gr.Dropdown([1280, 1920, 2560, 3840], value=1280, label="Lebar output")
-                    height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
-                    fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output")
+                    width = gr.Number(value=initial_metadata["width"], precision=0, label="Lebar output (px)")
+                    height = gr.Number(value=initial_metadata["height"], precision=0, label="Tinggi output (px)")
+                    fps = gr.Number(value=round(float(initial_metadata["fps"]), 3), precision=3, label="FPS output")
+                source_video_info = gr.Markdown(
+                    f"**Default mengikuti video sumber:** {initial_metadata['width']} × "
+                    f"{initial_metadata['height']} · {initial_metadata['fps']:.3f} FPS."
+                )
+                video.change(
+                    source_defaults_for_ui,
+                    inputs=video,
+                    outputs=[width, height, fps, source_video_info],
+                    show_progress="hidden",
+                )
                 with gr.Row():
                     enable_upscale = gr.Checkbox(value=True, label="AI upscaling (Real-ESRGAN CUDA)")
                     enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
@@ -869,8 +955,8 @@ def make_app():
                              preserve_aspect, profile_notice],
                 )
                 preset.change(
-                    apply_preset,
-                    inputs=preset,
+                    apply_preset_for_video,
+                    inputs=[preset, video],
                     outputs=[width, height, fps, enable_upscale, enable_interpolation,
                              denoise, sharpen, detail, line_art, temporal_denoise,
                              temporal_consistency, codec, profile_notice],
