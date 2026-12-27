@@ -21,11 +21,13 @@ Code is committed. No end-to-end Colab runtime or visual-quality audit has been 
 | 1080p target and aspect-ratio preservation without crop | Implemented; letterbox/pillarbox when aspect ratios differ | Needs visual audit |
 | Real-ESRGAN anime 4x upscaler | Python adapter, pinned package bootstrap, Drive weight cache | Colab/Torch compatibility needs verification |
 | Real-CUGAN ncnn backend | Linux release bootstrap, model bundle cache, CPU/GPU ID option | Vulkan/CPU runtime needs verification |
+| Anime4KCPP v3.2 image backend | CPU CLI built from source once and cached on Drive | Colab build/model availability needs verification |
 | Denoise, edge-aware line enhancement, sharpening/detail and color controls | OpenCV frame filters | Visual tuning needed |
 | 120 FPS optical-flow interpolation | FFmpeg `minterpolate` | Implemented; slower than neural interpolation |
-| Neural RIFE interpolation | Source/model bootstrap, cached pretrained model, audio/subtitle remux | Old upstream stack compatibility needs verification |
+| Neural RIFE interpolation | Source/model bootstrap, cached pretrained model, NumPy/PyTorch compatibility shim, audio/subtitle remux | Old upstream stack compatibility needs verification |
+| Motion-compensated temporal denoise/consistency | Farneback optical flow with confidence-gated temporal blending | Needs motion/scene-cut quality audit |
 | Audio preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg | Codec/container matrix needs verification |
-| Anime4K shader/Anime4KCPP backend | Not integrated | Pending |
+| Anime4K GLSL shader chain | Not integrated; Anime4KCPP CNN backend is available separately | Pending as a distinct shader pipeline |
 | Temporal denoise/consistency model | Not integrated | Pending |
 | Full sample-based quality and performance audit | Not run | Pending |
 
@@ -55,15 +57,16 @@ Edit `config/default.json` or create a profile. Key settings:
 
 - `target.width / target.height`: output canvas; default 1920×1080.
 - `target.preserve_aspect_ratio`: retain the entire source image; no crop.
-- `upscale.backend`: `realesrgan` or `realcugan`.
+- `upscale.backend`: `realesrgan`, `realcugan` or `anime4kcpp` (Anime4KCPP v3.2 CNN model, not the original GLSL shader chain).
 - `upscale.scale`, `tile`, `tile_pad`, `half_precision`: model controls.
 - `image.*_strength`: denoise, deblur-like unsharp masking, sharpening, detail recovery and line-art enhancement (0–1).
 - `temporal.interpolation_backend`: `ffmpeg_minterpolate` or `rife`.
 - `temporal.target_fps`: output frame rate, default 120.
+- `temporal.temporal_denoise_strength / temporal_consistency_strength`: confidence-gated motion-compensated temporal blending (0–1).
 - `output.*`: container, video codec, CRF, preset, audio and subtitle handling.
 - `processing.device`: Real-ESRGAN `auto`, `cuda` or `cpu`.
 
-Note: the current `deblur_strength` is a restrained unsharp-mask approximation, not a learned deblurring model. OpenCV denoise is spatial; temporal denoise/consistency is not yet implemented.
+Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learned deblurring model. Temporal stabilization is optical-flow-guided blending, not a neural temporal restoration model; scene-cut and fast-motion behavior still needs quality auditing.
 
 ## Model/runtime notes
 
@@ -71,6 +74,7 @@ Note: the current `deblur_strength` is a restrained unsharp-mask approximation, 
 - Real-ESRGAN anime weights and RIFE checkpoints are cached under `DRIVE_MODEL_DIR`.
 - RIFE is based on the upstream ECCV2022-RIFE implementation and its published pretrained model archive. It is an older upstream codebase; compatibility with current Colab Python, NumPy and Torch still needs a real runtime check.
 - Real-CUGAN uses its upstream Linux ncnn/Vulkan release. Set `upscale.gpu_id=-1` for CPU mode; GPU mode requires a working Vulkan device and driver.
+- Anime4KCPP v3.2 is built in CPU mode from source and its CLI directory is cached on Drive. Its default model is `acnet-legacy-gan`; model and processor are editable in JSON profiles. This is the CNN-based Anime4KCPP v3 line, not the older Anime4K GLSL shader pipeline.
 - RIFE target FPS must be an integer. RIFE receives an intermediate video without audio; the worker remuxes original audio and optional subtitles afterward.
 - If the source already meets/exceeds target FPS, interpolation is skipped.
 
