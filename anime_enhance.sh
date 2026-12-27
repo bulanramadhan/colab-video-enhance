@@ -205,7 +205,7 @@ os.makedirs(P["output_dir"], exist_ok=True)
 os.makedirs(P["log_dir"], exist_ok=True)
 server_log = os.path.join(P["log_dir"], "gradio-server.log")
 pid_file = os.path.join(P["log_dir"], "gradio-server.pid")
-def show_access_info(wait_seconds=90):
+def show_access_info(wait_seconds=120):
     import re, time
     deadline = time.time() + wait_seconds
     shown = set()
@@ -217,11 +217,12 @@ def show_access_info(wait_seconds=90):
             lines = []
         for line in lines:
             clean = line.strip()
-            if ("Login Gradio:" in clean or "public URL:" in clean or "Running on public URL:" in clean):
+            if ("Login Gradio:" in clean or "LINK GRADIO:" in clean or
+                    "public URL:" in clean or "Running on public URL:" in clean):
                 if clean not in shown:
                     print("[GRADIO] " + clean, flush=True)
                     shown.add(clean)
-        if any(re.search(r"https://[a-zA-Z0-9.-]+\.gradio\.live", line) for line in lines):
+        if any(re.search(r"https://[a-zA-Z0-9.-]+\\.gradio\\.live", line) for line in lines):
             return True
         time.sleep(2)
     print("[WARN] Link publik belum ditemukan di log. Cuplikan log terbaru:", flush=True)
@@ -231,6 +232,26 @@ def show_access_info(wait_seconds=90):
     except OSError:
         pass
     return False
+def follow_server_log(server_pid):
+    """Keep colab exec attached and stream new Gradio log lines to Termux."""
+    import time
+    print("[INFO] Mode standby aktif. Log Gradio ditampilkan langsung; tekan Ctrl+C untuk melepas terminal.", flush=True)
+    try:
+        with open(server_log, encoding="utf-8", errors="replace") as stream:
+            stream.seek(0, os.SEEK_END)
+            while True:
+                line = stream.readline()
+                if line:
+                    print(line.rstrip("\n"), flush=True)
+                    continue
+                try:
+                    os.kill(server_pid, 0)
+                except OSError:
+                    print("[WARN] Proses Gradio sudah berhenti.", flush=True)
+                    break
+                time.sleep(0.5)
+    except KeyboardInterrupt:
+        print("[INFO] Terminal dilepas. Proses Gradio tetap berjalan di Colab.", flush=True)
 # Reuse a live server instead of launching a duplicate after Termux reconnects.
 try:
     old_pid = int(open(pid_file, encoding="utf-8").read().strip())
@@ -240,6 +261,7 @@ try:
         print("[OK] Gradio sudah berjalan sebagai proses mandiri. PID=" + str(old_pid), flush=True)
         print("[INFO] Log persisten: " + server_log, flush=True)
         show_access_info()
+        follow_server_log(old_pid)
         raise SystemExit(0)
 except (OSError, ValueError, ProcessLookupError):
     pass
@@ -262,6 +284,7 @@ if process.poll() is not None:
 print("[OK] Gradio berjalan mandiri. PID=" + str(process.pid), flush=True)
 print("[INFO] Server log: " + server_log, flush=True)
 show_access_info()
+follow_server_log(process.pid)
 '''
 source = source.replace("__PAYLOAD__", repr(json.dumps(payload)))
 with open(output, "w", encoding="utf-8") as stream:
