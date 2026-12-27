@@ -27,8 +27,8 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Neural RIFE interpolation | Source/model bootstrap, cached pretrained model, NumPy/PyTorch compatibility shim, audio/subtitle remux | Old upstream stack compatibility needs verification |
 | Motion-compensated temporal denoise/consistency | Farneback optical flow with confidence-gated temporal blending | Needs motion/scene-cut quality audit |
 | Audio/metadata/chapter preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg with partial-file validation and atomic finalization | Codec/container matrix needs verification |
-| Anime4K GLSL shader chain | Not integrated; Anime4KCPP CNN backend is available separately | Pending as a distinct shader pipeline |
-| Learned temporal restoration network | Not integrated; current temporal path is optical-flow-guided blending | Optional future backend |
+| Legacy Anime4K GLSL shader playback | Not part of this file-based enhancement worker; Anime4KCPP v3 CNN upscaling is implemented | Separate mpv/plugin workflow, not a pending video-worker feature |
+| Learned temporal restoration network | Not included; motion-compensated temporal denoise/consistency is implemented | Optional advanced model outside the current feature scope |
 | Automated worker preflight tests | Seven unit tests run before every Colab job | Added; first Colab run pending |\n| Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
@@ -82,7 +82,7 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 ## Security
 
 - `.env` is ignored by Git and should have restrictive local permissions.
-- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and the seven worker unit tests before processing starts.
+- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and the eight worker unit tests before processing starts.
 - Use a dedicated read-only fine-grained token and revoke it if exposed.
 - The Colab runtime and execution logs remain within the user's Google account.
 
