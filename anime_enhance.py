@@ -592,7 +592,7 @@ def process_video(source, cfg):
                 selected_files = []
                 for path in files:
                     link = selected_dir / path.name
-                    os.symlink(path, link)
+                    shutil.copy2(path, link)
                     selected_files.append(link)
                 files = selected_files
             batch_output_dir = work / "upscaled"
