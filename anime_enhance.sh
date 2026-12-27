@@ -60,17 +60,40 @@ echo "[INFO] Branch     : $GITHUB_BRANCH"
 echo "[INFO] Session    : $SESSION_NAME"
 command -v timeout >/dev/null 2>&1 || { echo "[ERROR] Perintah timeout tidak tersedia. Install: pkg install coreutils"; exit 1; }
 
-# A status-command failure is not proof that the session is absent: it may be
-# an authentication, network, or API timeout. Never create a duplicate session
-# based on an ambiguous failure.
+# Distinguish a genuinely missing session from an ambiguous status failure.
+# Only the exact "Session '<name>' not found." response triggers auto-creation.
 STATUS_FILE="$TMP_DIR/colab_status.txt"
 echo "[INFO] Memeriksa status Colab session..."
 if ! timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
-    cat "$STATUS_FILE"
-    echo "[ERROR] Status sesi tidak dapat dipastikan (koneksi/API/auth timeout atau error CLI)."
-    echo "[INFO] Periksa manual: colab status -s $SESSION_NAME"
-    echo "[INFO] Jika sesi memang belum ada, buat dengan: colab new -s $SESSION_NAME --gpu T4"
-    exit 1
+    if grep -Fq "[colab] Session '$SESSION_NAME' not found." "$STATUS_FILE"; then
+        cat "$STATUS_FILE"
+        echo "[INFO] Sesi belum ada. Membuat sesi Colab baru dengan GPU T4..."
+        run_visible colab new -s "$SESSION_NAME" --gpu T4 || {
+            echo "[ERROR] Gagal membuat sesi Colab baru."
+            exit 1
+        }
+        echo "[INFO] Memverifikasi sesi yang baru dibuat..."
+        SESSION_READY=0
+        for attempt in 1 2 3 4 5; do
+            : >"$STATUS_FILE"
+            if timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
+                SESSION_READY=1
+                break
+            fi
+            echo "[INFO] Sesi belum siap (percobaan $attempt/5); menunggu 6 detik..."
+            sleep 6
+        done
+        if [[ "$SESSION_READY" != "1" ]]; then
+            cat "$STATUS_FILE"
+            echo "[ERROR] Sesi baru dibuat tetapi statusnya belum dapat diverifikasi."
+            exit 1
+        fi
+    else
+        cat "$STATUS_FILE"
+        echo "[ERROR] Status sesi tidak dapat dipastikan (koneksi/API/auth timeout atau error CLI)."
+        echo "[INFO] Tidak membuat sesi baru karena kegagalan status belum membuktikan sesi tidak ada."
+        exit 1
+    fi
 fi
 cat "$STATUS_FILE"
 
