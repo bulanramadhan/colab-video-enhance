@@ -1,11 +1,12 @@
 # Anime Video Enhancement (Google Colab)
 
-Configurable anime-video enhancement pipeline controlled from Termux and executed on Google Colab. Google Drive uses one workspace at `My Drive/colab-projects/video-enhance`, with separate `source`, `output`, and `log` folders plus `profiles` and `models` caches.
+Configurable anime-video enhancement pipeline controlled from Termux and executed on Google Colab. The `gradio-ui` branch contains the authenticated Gradio workflow; all changes for this interface stay on this branch and do not modify `main`. Google Drive uses `My Drive/colab-projects/video-enhance` with `source`, `output`, `log`, `profiles`, and `models` folders.
 
 ## Architecture
 
-- **Termux controller**: `anime_enhance.sh` uses the existing `colab status / colab new / colab drivemount / colab exec --timeout 0` workflow.
-- **Colab worker**: `anime_enhance.py` probes media, extracts frames, applies the selected upscaler and image filters, performs optional frame interpolation, and remuxes audio/subtitles.
+- **Termux controller**: `anime_enhance.sh` has no interactive menu. It checks/creates a T4 session, mounts Drive, clones/updates only `gradio-ui`, then runs the app with foreground `colab exec --timeout 0`.
+- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. It provides Drive source selection, Fast/Balanced/Good presets, advanced controls, profile load/save, five-second preview, one-at-a-time jobs, Stop, progress, ETA, and live logs.
+- **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast/no-interpolation jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files. Jobs using RIFE retain the frame-based path for now.
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
 - **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Temporary frame sequences stay under `/content`.
 
@@ -37,14 +38,14 @@ Implementation and automated preflight tests are committed. The first full Colab
 1. Install the `colab` CLI used by your existing workflow and Python 3.
 2. Copy `.env.example` to `.env`. Fill `GITHUB_TOKEN` only if the repository is private.
 3. Put source videos in `My Drive/colab-projects/video-enhance/source`. The controller creates the workspace folders automatically.
-4. Run `bash anime_enhance.sh`. Default output is `My Drive/colab-projects/video-enhance/output`; logs are saved in `My Drive/colab-projects/video-enhance/log`.
-5. Select the input, output, optional local JSON config, and optional Drive profile name.
+4. Run `bash anime_enhance.sh`. The controller automatically checks the `anime-enhance` T4 session, mounts Drive, and launches the Gradio app.
+5. Open the printed share link and sign in with the random username/password printed in the Termux log. Choose the video from `source`, configure the job in the web UI, and start it. Output and logs are saved under the Drive workspace.
 
 For a private repository, use a fine-grained token restricted to this repository with **Contents: Read-only**. Keep `.env` private.
 
 ## Profiles
 
-The controller asks for a profile name stored in `DRIVE_PROFILE_DIR` (`My Drive/colab-projects/video-enhance/profiles`). For example:
+Choose a profile in the Gradio UI. Profiles are loaded from `My Drive/colab-projects/video-enhance/profiles` or the repository's `profiles/custom` folder. The UI can also save the current visible settings as a new Drive profile. A selected profile is merged first; explicit web controls are applied last and therefore cannot be silently overwritten by the profile. For example:
 
 - `balanced` — Real-ESRGAN, restrained image filters, optical-flow interpolation.
 - `rife_120fps` — Real-ESRGAN with neural RIFE 120 FPS interpolation.
@@ -76,14 +77,14 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 - The worker checks that CUDA is available and that the required NVENC encoders exist before starting. It fails instead of silently substituting CPU inference or software video encoding.
 - RIFE's intermediate video is also encoded with H.264 NVENC. The final output uses the selected H.264/H.265 NVENC encoder.
 - Existing saved profiles can override defaults. Select no profile or update the profile to `interpolation_backend: "rife"` and `video_codec: "h264_nvenc"` / `"hevc_nvenc"` to use the accelerated path.
-- **This is not yet a 100% GPU-only pipeline.** Frame extraction, OpenCV image filters, frame resizing/canvas fitting, temporal optical-flow stabilization, PNG read/write, audio/subtitle handling and muxing still include CPU/host work. NVENC accelerates video encoding; it does not move those operations onto the GPU. Real-CUGAN uses Vulkan rather than CUDA, and Anime4KCPP remains CPU-only in this repository.
+- **This is not yet a 100% GPU-only pipeline.** AI inference and NVENC encoding use the T4 GPU. Frame resize, optional OpenCV filters, temporal optical-flow stabilization, raw frame transfer, audio/subtitle handling and mux orchestration still include CPU/host work. Fast/no-interpolation jobs use FFmpeg rawvideo pipes and avoid PNG frame-file I/O; RIFE jobs still use the older frame-based intermediate path. Real-CUGAN uses Vulkan rather than CUDA, and Anime4KCPP remains CPU-only in this repository.
 - Full GPU-only processing would require replacing the remaining OpenCV/NumPy CPU stages with CUDA/PyTorch kernels and validating GPU decode/transfer paths. Those stages are not represented as GPU-accelerated until implemented and tested on a real Colab T4.
 
 `processing.device=cuda` remains mandatory for Real-ESRGAN/RIFE jobs. An existing Colab session is reused, so confirm it is attached to a T4 GPU. Runtime verification is still required; code configuration alone cannot prove that the current session has NVENC or that all kernels run on GPU.
 ## Model/runtime notes
 
 - Real-ESRGAN installs its inference packages without replacing the Colab-provided Torch/torchvision stack. If the runtime's Torch stack is incompatible, the worker stops with an error rather than silently replacing CUDA packages.
-- Real-ESRGAN anime weights and RIFE checkpoints are cached under `DRIVE_MODEL_DIR`.
+- `realesr-animevideov3.pth` and RIFE checkpoints are cached under `DRIVE_MODEL_DIR`. The anime video model uses batched FP16 inference on CUDA; the batch size is adjustable in the web UI and is reduced automatically if CUDA reports out-of-memory.
 - RIFE is based on the upstream ECCV2022-RIFE implementation and its published pretrained model archive. It is an older upstream codebase; compatibility with current Colab Python, NumPy and Torch still needs a real runtime check.
 - Real-CUGAN uses its upstream Linux ncnn/Vulkan release. Real-CUGAN ncnn-vulkan requires a working Vulkan device and driver; configure `upscale.gpu_id` to the available Vulkan device index. Use `gpu_id=-1` for CPU or a non-negative Vulkan device index for GPU.
 - Anime4KCPP v3.2 is built in CPU mode from source and its CLI directory is cached on Drive. Native upscaler executables are copied to local Colab storage before execution because Drive mounts are not reliable executable locations. Its default model is `acnet-legacy-gan`; model and processor are editable in JSON profiles. This is the CNN-based Anime4KCPP v3 line, not the older Anime4K GLSL shader pipeline.
