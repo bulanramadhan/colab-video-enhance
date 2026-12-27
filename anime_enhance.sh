@@ -68,9 +68,10 @@ if ! grep -q "DRIVE_MOUNTED=1" "$TMP_DIR/drive-check.txt"; then
     grep -q "DRIVE_MOUNTED=1" "$TMP_DIR/drive-check.txt" || { echo "[ERROR] Google Drive belum ter-mount."; exit 1; }
 fi
 echo "[OK] Google Drive siap."
-python - "$BOOTSTRAP" "$REPO_URL" "$BRANCH" "$REPO_DIR" "$DRIVE_BASE" "${GITHUB_TOKEN:-}" <<'PY'
-import base64, json, sys
-output, repo, branch, repo_dir, drive_base, token = sys.argv[1:]
+python - "$BOOTSTRAP" "$REPO_URL" "$BRANCH" "$REPO_DIR" "$DRIVE_BASE" <<'PY'
+import base64, json, os, sys
+output, repo, branch, repo_dir, drive_base = sys.argv[1:]
+token = os.environ.get("GITHUB_TOKEN", "")
 header = ""
 if token:
     raw = base64.b64encode(("x-access-token:" + token).encode()).decode()
