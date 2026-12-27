@@ -198,6 +198,9 @@ def preview_video(
         )
         if cut_result.returncode or not preview_input.is_file():
             raise gr.Error("Gagal membuat klip preview 5 detik: " + cut_result.stdout[-1200:])
+        if STOP_REQUESTED.is_set():
+            yield None, "Preview dihentikan.", "\n".join(log_lines)
+            return
 
         config["input"]["path"] = str(preview_input)
         config["output"].update(
