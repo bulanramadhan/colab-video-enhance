@@ -402,6 +402,129 @@ class RealESRGANBackend:
         return result
 
 
+class AnimeVideoV3Backend:
+    """Batched FP16 CUDA inference using the compact Real-ESRGAN anime video model."""
+    MODEL_URL = (
+        "https://github.com/xinntao/Real-ESRGAN/releases/download/"
+        "v0.2.5.0/realesr-animevideov3.pth"
+    )
+
+    def __init__(self, settings, device):
+        try:
+            import torch
+            from realesrgan.archs.srvgg_arch import SRVGGNetCompact
+        except Exception as exc:
+            raise RuntimeError(
+                "Model realesr-animevideov3 membutuhkan realesrgan, BasicSR, dan PyTorch."
+            ) from exc
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA diwajibkan untuk realesr-animevideov3, tetapi tidak tersedia.")
+        if not torch.cuda.is_available() or device == "cpu":
+            raise RuntimeError("realesr-animevideov3 pada jalur ini hanya diizinkan berjalan di CUDA.")
+        self.torch = torch
+        self.device = torch.device("cuda:0")
+        self.scale = int(settings.get("scale", 2))
+        if self.scale not in (1, 2, 3, 4):
+            raise ValueError("realesr-animevideov3 mendukung scale 1, 2, 3, atau 4.")
+        self.batch_size = max(1, min(8, int(settings.get("batch_size", 2))))
+        self.half = bool(settings.get("half_precision", True))
+        model_dir = Path(os.environ.get("ANIME_ENHANCER_MODEL_DIR", "/content/AnimeEnhancerModels"))
+        model_dir.mkdir(parents=True, exist_ok=True)
+        self.weight = model_dir / "realesr-animevideov3.pth"
+        if not self.weight.is_file() or self.weight.stat().st_size < 1_000_000:
+            temporary = self.weight.with_suffix(".pth.part")
+            temporary.unlink(missing_ok=True)
+            run(["wget", "-q", "--show-progress", "-O", str(temporary), self.MODEL_URL],
+                "Mengunduh model realesr-animevideov3", stream=True)
+            if not temporary.is_file() or temporary.stat().st_size < 1_000_000:
+                temporary.unlink(missing_ok=True)
+                raise RuntimeError("Bobot realesr-animevideov3 tidak lengkap.")
+            temporary.replace(self.weight)
+
+        self.model = SRVGGNetCompact(
+            num_in_ch=3, num_out_ch=3, num_feat=64,
+            num_conv=16, upscale=4, act_type="prelu",
+        )
+        try:
+            checkpoint = torch.load(str(self.weight), map_location="cpu", weights_only=False)
+        except TypeError:
+            checkpoint = torch.load(str(self.weight), map_location="cpu")
+        state = checkpoint.get("params_ema", checkpoint.get("params", checkpoint))
+        self.model.load_state_dict(state, strict=True)
+        self.model.eval().to(self.device)
+        if self.half:
+            self.model = self.model.half()
+        # Channels-last is beneficial for Tensor Core convolution on T4.
+        self.model = self.model.to(memory_format=torch.channels_last)
+        torch.backends.cudnn.benchmark = True
+        LOG.info(
+            "Model realesr-animevideov3 siap | device=cuda:0 | precision=%s | batch=%d | scale=x%d",
+            "FP16" if self.half else "FP32", self.batch_size, self.scale,
+        )
+
+    def _infer_tensor(self, frames):
+        torch = self.torch
+        batch = np.stack(frames, axis=0)
+        rgb = np.ascontiguousarray(batch[:, :, :, ::-1])
+        tensor = torch.from_numpy(rgb).permute(0, 3, 1, 2).to(
+            device=self.device,
+            dtype=torch.float16 if self.half else torch.float32,
+            memory_format=torch.channels_last,
+        ).div_(255.0)
+        with torch.inference_mode():
+            output = self.model(tensor).clamp_(0.0, 1.0)
+            if self.scale != 4:
+                target_h = max(1, round(output.shape[-2] * self.scale / 4))
+                target_w = max(1, round(output.shape[-1] * self.scale / 4))
+                output = torch.nn.functional.interpolate(
+                    output, size=(target_h, target_w), mode="bilinear",
+                    align_corners=False,
+                )
+            output = output.mul(255.0).round().byte()
+            result = output.permute(0, 2, 3, 1).cpu().numpy()
+        return [np.ascontiguousarray(frame[:, :, ::-1]) for frame in result]
+
+    def enhance_batch(self, frames):
+        try:
+            return self._infer_tensor(frames)
+        except RuntimeError as exc:
+            if len(frames) > 1 and "out of memory" in str(exc).lower():
+                self.torch.cuda.empty_cache()
+                midpoint = max(1, len(frames) // 2)
+                LOG.warning(
+                    "CUDA OOM pada batch %d; menurunkan batch secara adaptif menjadi %d + %d.",
+                    len(frames), midpoint, len(frames) - midpoint,
+                )
+                return self.enhance_batch(frames[:midpoint]) + self.enhance_batch(frames[midpoint:])
+            raise
+
+    def enhance_files(self, files, output_dir):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        for offset in range(0, len(files), self.batch_size):
+            chunk = files[offset:offset + self.batch_size]
+            frames = []
+            for path in chunk:
+                frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
+                if frame is None:
+                    raise RuntimeError(f"Gagal membaca frame untuk AI: {path.name}")
+                frames.append(frame)
+            started = time.perf_counter()
+            enhanced = self.enhance_batch(frames)
+            for path, frame in zip(chunk, enhanced):
+                destination = output_dir / path.name
+                if not cv2.imwrite(str(destination), frame):
+                    raise RuntimeError(f"Gagal menulis hasil AI: {destination.name}")
+            LOG.info(
+                "AI batch %d-%d/%d | batch=%d | %.2fs",
+                offset + 1, offset + len(chunk), len(files), len(chunk),
+                time.perf_counter() - started,
+            )
+        LOG.info("Inferensi batch realesr-animevideov3 selesai: %d frame.", len(files))
+
+    def enhance(self, frame):
+        return self.enhance_batch([frame])[0]
+
+
 class Anime4KCPPBackend:
     """Anime4KCPP v3 image processor, built once and cached on Google Drive."""
     def __init__(self, settings, runtime):
@@ -612,6 +735,9 @@ def make_backend(cfg):
         return None
     backend = settings.get("backend", "realesrgan").lower()
     if backend == "realesrgan":
+        model_name = str(settings.get("model", "RealESRGAN_x4plus_anime_6B"))
+        if model_name == "realesr-animevideov3":
+            return AnimeVideoV3Backend(settings, cfg["processing"].get("device", "auto"))
         return RealESRGANBackend(settings, cfg["processing"].get("device", "auto"))
     if backend == "realcugan":
         return RealCUGANBackend(settings, cfg.get("runtime", {}))
