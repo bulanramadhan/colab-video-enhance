@@ -966,11 +966,12 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
                 elapsed = time.perf_counter() - processing_started
                 rate = processed / elapsed if elapsed > 0 else 0.0
                 remaining = max(0, estimated_frames - processed) / rate if rate > 0 else 0.0
+                progress_ceiling = 85.0 if use_rife else (95.0 if use_minterpolate else 100.0)
                 LOG.info(
                     "Progres %d/%d (%.1f%%) | rata-rata %.2f fps | estimasi sisa %s",
                     processed, estimated_frames,
-                    min(100.0, processed * 100 / estimated_frames), rate,
-                    time.strftime("%H:%M:%S", time.gmtime(remaining)),
+                    min(progress_ceiling, processed * progress_ceiling / estimated_frames),
+                    rate, time.strftime("%H:%M:%S", time.gmtime(remaining)),
                 )
                 last_report = processed
 
@@ -1028,9 +1029,11 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
             rife_env = os.environ.copy()
             if cfg.get("processing", {}).get("device", "auto") == "cpu":
                 rife_env["ANIME_RIFE_FORCE_CPU"] = "1"
+            LOG.info("Tahap RIFE dimulai; progres keseluruhan 85%%.")
             rife_started = time.perf_counter()
             run(rife_command, "Interpolasi neural RIFE", cwd=str(rife_repo), env=rife_env, stream=True)
             stage_times["rife"] += time.perf_counter() - rife_started
+            LOG.info("Tahap RIFE selesai; progres keseluruhan 97%%.")
 
             mux_command = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
