@@ -984,6 +984,16 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
             partial_output.unlink(missing_ok=True)
 
 
+def source_meets_target(info, target):
+    """Return true when super-resolution would not enlarge the fitted source."""
+    target_width = int(target["width"])
+    target_height = int(target["height"])
+    if target.get("preserve_aspect_ratio", True):
+        scale = min(target_width / info["width"], target_height / info["height"])
+        return scale <= 1.0
+    return info["width"] >= target_width and info["height"] >= target_height
+
+
 def process_video(source, cfg):
     info = probe(source)
     LOG.info("Input: %s | %dx%d | %.3f FPS | %.1fs", source.name, info["width"], info["height"], info["fps"], info["duration"])
@@ -1014,13 +1024,7 @@ def process_video(source, cfg):
         int(target["width"]) / info["width"],
         int(target["height"]) / info["height"],
     )
-    if not target.get("preserve_aspect_ratio", True):
-        already_meets_target = (
-            info["width"] >= int(target["width"])
-            and info["height"] >= int(target["height"])
-        )
-    else:
-        already_meets_target = requested_scale <= 1.0
+    already_meets_target = source_meets_target(info, target)
     if upscale_settings.get("enabled", True) and already_meets_target:
         LOG.info(
             "AI upscaling dilewati: sumber %dx%d sudah memenuhi/melebihi target %dx%d "
