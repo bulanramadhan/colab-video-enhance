@@ -141,9 +141,10 @@ for name in ("source", "output", "profiles", "models", "log"):
     print("[OK] Drive folder: " + path, flush=True)
 app = os.path.join(dest, "gradio_app.py")
 worker = os.path.join(dest, "anime_enhance.py")
-if not os.path.isfile(app) or not os.path.isfile(worker):
-    raise RuntimeError("File aplikasi/worker tidak ditemukan pada branch " + branch)
-subprocess.run([sys.executable, "-m", "py_compile", app, worker], check=True)
+queue_store = os.path.join(dest, "job_store.py")
+if not os.path.isfile(app) or not os.path.isfile(worker) or not os.path.isfile(queue_store):
+    raise RuntimeError("File aplikasi/worker/SQLite queue tidak ditemukan pada branch " + branch)
+subprocess.run([sys.executable, "-m", "py_compile", app, worker, queue_store], check=True)
 print("[OK] Sintaks Gradio dan worker valid.", flush=True)
 tests = os.path.join(dest, "tests")
 if os.path.isdir(tests):
@@ -171,6 +172,8 @@ except Exception:
 os.environ.pop("GITHUB_TOKEN", None)
 os.environ["ANIME_ENHANCE_OUTPUT_DIR"] = P["output_dir"]
 os.environ["ANIME_ENHANCE_LOG_DIR"] = P["log_dir"]
+os.environ["ANIME_ENHANCE_DB_PATH"] = "/content/anime-enhance-state/jobs.sqlite3"
+os.environ["ANIME_ENHANCE_DB_BACKUP"] = os.path.join(P["log_dir"], "jobs.sqlite3")
 print("[INFO] Output Gradio: " + P["output_dir"], flush=True)
 print("[INFO] Log Gradio: " + P["log_dir"], flush=True)
 print("[INFO] Menyiapkan Gradio sebagai proses mandiri agar tidak bergantung pada koneksi colab exec.", flush=True)
