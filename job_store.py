@@ -246,28 +246,27 @@ def retry(job_id: str) -> bool:
 
 
 def migrate_legacy_state(state: dict[str, Any]) -> None:
-    """Preserve a legacy single-job JSON state once, without fabricating a resumable job."""
-    if not state or state.get("status") in {"Siap.", ""}:
-        return
+    """Import the legacy JSON snapshot at most once, including an empty first-run state."""
     with _DB_LOCK, _connect() as db:
         exists = db.execute("SELECT 1 FROM metadata WHERE key='legacy_state_imported'").fetchone()
         if exists:
             return
-        now = time.time()
-        job_id = uuid.uuid4().hex[:12]
-        status_text = str(state.get("status", ""))
-        legacy_output = state.get("output")
-        normalized = ("completed" if float(state.get("progress", 0) or 0) >= 100
-                      and legacy_output and Path(legacy_output).is_file() else "interrupted")
-        db.execute(
-            """INSERT INTO jobs(job_id, source, args_json, status, progress, eta, logs, output,
-               position, created_at, updated_at, completed_at)
-               VALUES(?, ?, '[]', ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
-            (job_id, "Riwayat lama (JSON)", normalized, float(state.get("progress", 0) or 0),
-             str(state.get("eta", "—")), str(state.get("logs", "")), state.get("output"),
-             now, now, now if normalized == "completed" else None),
-        )
-        _event(db, job_id, "Riwayat status JSON lama diimpor ke SQLite.")
+        status_text = str(state.get("status", "")) if isinstance(state, dict) else ""
+        if status_text and status_text != "Siap.":
+            now = time.time()
+            job_id = uuid.uuid4().hex[:12]
+            legacy_output = state.get("output")
+            normalized = ("completed" if float(state.get("progress", 0) or 0) >= 100
+                          and legacy_output and Path(legacy_output).is_file() else "interrupted")
+            db.execute(
+                """INSERT INTO jobs(job_id, source, args_json, status, progress, eta, logs, output,
+                   position, created_at, updated_at, completed_at)
+                   VALUES(?, ?, '[]', ?, ?, ?, ?, ?, 0, ?, ?, ?)""",
+                (job_id, "Riwayat lama (JSON)", normalized, float(state.get("progress", 0) or 0),
+                 str(state.get("eta", "—")), str(state.get("logs", "")), legacy_output,
+                 now, now, now if normalized == "completed" else None),
+            )
+            _event(db, job_id, "Riwayat status JSON lama diimpor ke SQLite.")
         db.execute("INSERT INTO metadata(key, value) VALUES('legacy_state_imported', '1')")
         _backup(db, force=True)
 
