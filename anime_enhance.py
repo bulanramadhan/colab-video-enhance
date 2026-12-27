@@ -278,15 +278,18 @@ class RealESRGANBackend:
                 temporary.unlink(missing_ok=True)
                 raise RuntimeError("File bobot Real-ESRGAN tidak lengkap; unduhan dibatalkan.")
             temporary.replace(weight)
-        if not torch.cuda.is_available() and device != "cpu":
-            raise RuntimeError("CUDA tidak tersedia. Pilih processing.device=cpu secara eksplisit atau aktifkan GPU Colab.")
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("processing.device=cuda dipilih tetapi CUDA tidak tersedia.")
+        use_cuda = torch.cuda.is_available() and device != "cpu"
+        if not use_cuda:
+            LOG.warning("Real-ESRGAN berjalan pada CPU; proses akan jauh lebih lambat.")
         self.engine = RealESRGANer(
             scale=4, model_path=str(weight), model=model,
             tile=int(settings.get("tile", 256)),
             tile_pad=int(settings.get("tile_pad", 10)),
             pre_pad=int(settings.get("pre_pad", 0)),
-            half=bool(settings.get("half_precision", True)) and torch.cuda.is_available(),
-            device=torch.device("cuda" if torch.cuda.is_available() and device != "cpu" else "cpu"),
+            half=bool(settings.get("half_precision", True)) and use_cuda,
+            device=torch.device("cuda" if use_cuda else "cpu"),
         )
 
     def enhance(self, frame):
@@ -353,7 +356,7 @@ class Anime4KCPPBackend:
 
 
 class RealCUGANBackend:
-    """Real-CUGAN ncnn Vulkan/CPU command-line adapter."""
+    """Real-CUGAN ncnn Vulkan command-line adapter."""
     def __init__(self, settings, runtime):
         cache = Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "realcugan"
         cache.mkdir(parents=True, exist_ok=True)
