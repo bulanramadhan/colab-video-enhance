@@ -156,7 +156,7 @@ def build_job_config(
     line_art: float,
     codec: str,
     crf: int,
-    tile: int,
+    batch_size: int,
     fp16: bool,
     preserve_aspect: bool,
 ) -> tuple[dict, Path]:
@@ -188,9 +188,9 @@ def build_job_config(
     config.setdefault("upscale", {}).update(
         enabled=bool(enable_upscale),
         backend="realesrgan",
-        model="RealESRGAN_x4plus_anime_6B",
-        scale=4,
-        tile=int(tile),
+        model="realesr-animevideov3",
+        scale=2,
+        batch_size=int(batch_size),
         half_precision=bool(fp16),
     )
     config.setdefault("image", {}).update(
@@ -239,7 +239,7 @@ def request_stop():
 def run_job(
     filename, preset, profile_name, width, height, fps, enable_upscale,
     enable_interpolation, denoise, sharpen, detail, line_art, codec,
-    crf, tile, fp16, preserve_aspect,
+    crf, batch_size, fp16, preserve_aspect,
 ):
     global ACTIVE_PROCESS
     if not JOB_LOCK.acquire(blocking=False):
@@ -255,7 +255,7 @@ def run_job(
         config, source = build_job_config(
             filename, preset, profile_name, width, height, fps,
             enable_upscale, enable_interpolation, denoise, sharpen,
-            detail, line_art, codec, crf, tile, fp16, preserve_aspect,
+            detail, line_art, codec, crf, batch_size, fp16, preserve_aspect,
         )
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -343,7 +343,7 @@ def run_job(
 
 def save_profile(
     name, preset, width, height, fps, enable_upscale, enable_interpolation,
-    denoise, sharpen, detail, line_art, codec, crf, tile, fp16, preserve_aspect,
+    denoise, sharpen, detail, line_art, codec, crf, batch_size, fp16, preserve_aspect,
 ):
     safe = re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", (name or "").strip())
     if not safe or name in (".", ".."):
@@ -355,8 +355,8 @@ def save_profile(
         },
         "upscale": {
             "enabled": bool(enable_upscale), "backend": "realesrgan",
-            "model": "RealESRGAN_x4plus_anime_6B", "scale": 4,
-            "tile": int(tile), "half_precision": bool(fp16),
+            "model": "realesr-animevideov3", "scale": 2,
+            "batch_size": int(batch_size), "half_precision": bool(fp16),
         },
         "image": {
             "denoise_strength": float(denoise), "deblur_strength": 0.0,
@@ -439,9 +439,9 @@ def make_app():
                 codec = gr.Radio(["h264_nvenc", "hevc_nvenc"], value="h264_nvenc", label="Encoder GPU")
                 crf = gr.Slider(14, 30, value=20, step=1, label="Kualitas (CRF)")
             with gr.Row():
-                tile = gr.Dropdown([128, 192, 256, 384, 512, 0], value=512, label="Tile AI (0 = auto)")
+                batch_size = gr.Dropdown([1, 2, 3, 4, 6], value=2, label="Batch frame GPU")
                 fp16 = gr.Checkbox(value=True, label="FP16")
-            gr.Markdown("Filter default mati agar jalur cepat tidak menghabiskan waktu pada filter CPU.")
+            gr.Markdown("Filter default mati agar jalur cepat tidak menghabiskan waktu pada filter CPU. Model AI: realesr-animevideov3 (CUDA, FP16). Batch dapat diturunkan jika VRAM penuh.")
         with gr.Row():
             profile_name = gr.Textbox(label="Nama profil untuk disimpan", placeholder="contoh: anime-fast")
             save_profile_button = gr.Button("Simpan profil")
@@ -472,14 +472,14 @@ def make_app():
             save_profile,
             inputs=[profile_name, preset, width, height, fps, enable_upscale,
                     enable_interpolation, denoise, sharpen, detail, line_art,
-                    codec, crf, tile, fp16, preserve_aspect],
+                    codec, crf, batch_size, fp16, preserve_aspect],
             outputs=[save_profile_status, profile],
         )
         start_button.click(
             run_job,
             inputs=[video, preset, profile, width, height, fps, enable_upscale,
                     enable_interpolation, denoise, sharpen, detail, line_art,
-                    codec, crf, tile, fp16, preserve_aspect],
+                    codec, crf, batch_size, fp16, preserve_aspect],
             outputs=[status, progress, eta, logs, output],
             concurrency_limit=1,
             concurrency_id="enhancement-job",
