@@ -9,7 +9,7 @@ Customizable anime-video enhancement pipeline controlled from Termux and execute
 - **GitHub source**: this repository is cloned or fast-forward updated on the Colab runtime. Public repositories need no token; private repositories use a fine-grained read-only token supplied through local .env.
 - **Google Drive**: source and output files remain on Drive; temporary frames are stored under /content to reduce Drive I/O.
 
-## Current implementation status
+## Current implementation status\n\nCode is committed, but no Colab end-to-end run has been performed yet. 'Implemented' means code is present, not runtime-verified.
 
 | Area | Status |
 |---|---|
@@ -21,7 +21,7 @@ Customizable anime-video enhancement pipeline controlled from Termux and execute
 | Input video probing and validation | Implemented |
 | FFmpeg frame extraction / audio preservation / output mux | Implemented |\n| Configurable deblur, denoise, sharpening, line-art and color adjustments | Implemented (OpenCV filters) |\n| Motion-compensated interpolation to custom FPS (including 120 FPS) | Implemented via FFmpeg minterpolate (optical flow, not neural AI) |
 | AI model backend integration | Scaffolded; backend selection is explicit and must be installed/verified |
-| Real-CUGAN / Real-ESRGAN / Anime4K production inference | Pending integration and compatibility audit |
+| Real-CUGAN and Anime4K backends | Pending integration |\n| Real-ESRGAN runtime dependency installation and Colab compatibility | Pending verification |
 | Neural RIFE interpolation and temporal consistency/denoise | Pending |
 | End-to-end quality audit on representative anime samples | Pending |
 
@@ -52,4 +52,4 @@ The default output target is 1080p, 120 FPS, original aspect ratio (no crop), na
 
 ## Limitations
 
-The first foundation milestone establishes the repeatable controller, secure source bootstrap, configuration contract, and media pipeline. AI model weights/backends are separate dependencies and are not silently substituted. The current 120 FPS path uses FFmpeg motion-compensated optical-flow interpolation, not a neural RIFE model. Neural interpolation and temporal consistency remain a later milestone. Real-ESRGAN inference requires its Python dependencies and compatible Colab runtime; this integration still needs a full runtime test.
+The first foundation milestone establishes the repeatable controller, secure source bootstrap, configuration contract, and media pipeline. Runtime compatibility, dependency installation, VRAM behavior, and output quality still require a Colab run. AI model weights/backends are separate dependencies and are not silently substituted. The current 120 FPS path uses FFmpeg motion-compensated optical-flow interpolation, not a neural RIFE model. Neural interpolation and temporal consistency remain a later milestone. Real-ESRGAN inference requires its Python dependencies and compatible Colab runtime; this integration still needs a full runtime test.
