@@ -212,18 +212,12 @@ def preview_video(
         log_path = LOG_DIR / f"preview-{time.strftime('%Y%m%d-%H%M%S')}.log"
         if not filename:
             raise gr.Error("Pilih video dari folder source terlebih dahulu.")
-        if config_override is None:
-            config, source = build_job_config(
-                filename, preset, profile_name, width, height, fps,
-                enable_upscale, enable_interpolation, denoise, sharpen,
-                detail, line_art, temporal_denoise, temporal_consistency,
-                codec, crf, batch_size, fp16, preserve_aspect,
-            )
-        else:
-            config = copy.deepcopy(config_override)
-            source = Path(config.get("input", {}).get("path", "")).resolve()
-            if source.parent != SOURCE_DIR.resolve() or not source.is_file():
-                raise ValueError("File sumber antrean tidak ditemukan di folder source.")
+        config, source = build_job_config(
+            filename, preset, profile_name, width, height, fps,
+            enable_upscale, enable_interpolation, denoise, sharpen,
+            detail, line_art, temporal_denoise, temporal_consistency,
+            codec, crf, batch_size, fp16, preserve_aspect,
+        )
         source = source.resolve()
         if source.parent != SOURCE_DIR.resolve() or not source.is_file():
             raise gr.Error("File sumber tidak ditemukan atau nama file tidak valid.")
@@ -415,12 +409,18 @@ def _run_job_background(
     log_lines: deque[str] = deque(maxlen=500)
     started = time.monotonic()
     try:
-        config, source = build_job_config(
-            filename, preset, profile_name, width, height, fps,
-            enable_upscale, enable_interpolation, denoise, sharpen,
-            detail, line_art, temporal_denoise, temporal_consistency,
-            codec, crf, batch_size, fp16, preserve_aspect,
-        )
+        if config_override is None:
+            config, source = build_job_config(
+                filename, preset, profile_name, width, height, fps,
+                enable_upscale, enable_interpolation, denoise, sharpen,
+                detail, line_art, temporal_denoise, temporal_consistency,
+                codec, crf, batch_size, fp16, preserve_aspect,
+            )
+        else:
+            config = copy.deepcopy(config_override)
+            source = Path(config.get("input", {}).get("path", "")).resolve()
+            if source.parent != SOURCE_DIR.resolve() or not source.is_file():
+                raise ValueError("File sumber antrean tidak ditemukan di folder source.")
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
         output_path = OUTPUT_DIR / f"{source.stem}_enhanced.mp4"
