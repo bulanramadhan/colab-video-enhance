@@ -56,11 +56,14 @@ def load_config(args):
         config = deep_merge(config, runtime_config)
         if profile_name:
             profile_path = Path(profile_name).expanduser()
+            profile_file = profile_name if str(profile_name).endswith(".json") else profile_name + ".json"
             if not profile_path.is_file():
                 profile_root = Path(runtime_config.get("runtime", {}).get("profile_dir", ""))
-                profile_path = profile_root / (profile_name if str(profile_name).endswith(".json") else profile_name + ".json")
+                profile_path = profile_root / profile_file
             if not profile_path.is_file():
-                raise FileNotFoundError(f"Profil tidak ditemukan: {profile_path}")
+                profile_path = Path(__file__).parent / "profiles" / "custom" / profile_file
+            if not profile_path.is_file():
+                raise FileNotFoundError(f"Profil tidak ditemukan di Drive atau repository: {profile_file}")
             with open(profile_path, encoding="utf-8") as f:
                 config = deep_merge(config, json.load(f))
             # The selected job's source/destination and Drive service paths always win.
