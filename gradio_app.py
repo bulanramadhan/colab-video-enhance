@@ -165,14 +165,15 @@ def preview_video(
         yield None, "Job lain sedang berjalan; preview menunggu job selesai.", ""
         return
     STOP_REQUESTED.clear()
-    preview_work = Path(tempfile.mkdtemp(prefix="anime-preview-", dir="/content"))
-    preview_input = preview_work / "preview-input.mp4"
-    preview_dir = OUTPUT_DIR / ".previews"
-    preview_dir.mkdir(parents=True, exist_ok=True)
-    preview_output = preview_dir / "preview-input_preview.mp4"
-    log_path = LOG_DIR / f"preview-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    preview_work = None
     log_lines: deque[str] = deque(maxlen=250)
     try:
+        preview_work = Path(tempfile.mkdtemp(prefix="anime-preview-", dir="/content"))
+        preview_input = preview_work / "preview-input.mp4"
+        preview_dir = OUTPUT_DIR / ".previews"
+        preview_dir.mkdir(parents=True, exist_ok=True)
+        preview_output = preview_dir / "preview-input_preview.mp4"
+        log_path = LOG_DIR / f"preview-{time.strftime('%Y%m%d-%H%M%S')}.log"
         if not filename:
             raise gr.Error("Pilih video dari folder source terlebih dahulu.")
         config, source = build_job_config(
@@ -248,7 +249,8 @@ def preview_video(
     finally:
         with STATE_LOCK:
             ACTIVE_PROCESS = None
-        shutil.rmtree(preview_work, ignore_errors=True)
+        if preview_work is not None:
+            shutil.rmtree(preview_work, ignore_errors=True)
         JOB_LOCK.release()
 
 
