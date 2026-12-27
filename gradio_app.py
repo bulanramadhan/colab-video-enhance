@@ -19,6 +19,8 @@ from pathlib import Path
 
 import gradio as gr
 
+import job_store
+
 REPO_DIR = Path(__file__).resolve().parent
 DRIVE_ROOT = Path("/content/drive/MyDrive/colab-projects/video-enhance")
 SOURCE_DIR = DRIVE_ROOT / "source"
@@ -33,6 +35,8 @@ VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"}
 JOB_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 ACTIVE_PROCESS: subprocess.Popen[str] | None = None
+ACTIVE_QUEUE_JOB_ID: str | None = None
+QUEUE_WAKE = threading.Event()
 STOP_REQUESTED = threading.Event()
 JOB_STATE_FILE = LOG_DIR / "gradio-job-state.json"
 RECENT_LOGS: deque[str] = deque(maxlen=500)
@@ -57,6 +61,11 @@ def save_job_state(status: str, progress: float, eta: str, logs: str, output: st
     temporary = JOB_STATE_FILE.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     temporary.replace(JOB_STATE_FILE)
+    if ACTIVE_QUEUE_JOB_ID:
+        job_store.update_job(
+            ACTIVE_QUEUE_JOB_ID, progress=payload["progress"], eta=payload["eta"],
+            logs=payload["logs"], output=payload["output"],
+        )
 
 
 def read_job_state() -> dict:
@@ -503,16 +512,101 @@ def _run_job_background(
 
 
 def run_job(*args):
-    """Stream persisted state while a detached worker thread owns the subprocess."""
-    if JOB_LOCK.locked():
-        yield "Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.", None
-        return
-    worker = threading.Thread(target=_run_job_background, args=args, daemon=True, name="anime-enhancement-job")
-    worker.start()
-    while worker.is_alive():
-        yield poll_job_state()
-        time.sleep(1.0)
-    yield poll_job_state()
+    """Add a configured video job to the persistent SQLite queue."""
+    filename = args[0] if args else ""
+    try:
+        job_id = job_store.enqueue(str(filename or "Video"), args)
+    except Exception as exc:
+        message = f"Gagal menambahkan job ke antrean: {type(exc).__name__}: {exc}"
+        log(message)
+        return message, 0, "—", message, None
+    QUEUE_WAKE.set()
+    message = f"Job {job_id} masuk antrean. Video: {filename}. Proses berjalan otomatis sesuai urutan."
+    log(message)
+    return message, 0, "Menunggu antrean", message, None
+
+
+def queue_rows():
+    rows = job_store.list_jobs(100)
+    return [
+        [row["job_id"], row["source"], row["status"], round(float(row["progress"] or 0), 1),
+         row["eta"], row["position"] if row["status"] == "queued" else "—"]
+        for row in rows
+    ]
+
+
+def refresh_queue_view():
+    return queue_rows()
+
+
+def manage_queue(job_id: str, action: str):
+    selected = (job_id or "").strip()
+    if not selected:
+        return "Masukkan ID job dari tabel antrean.", queue_rows()
+    actions = {
+        "Naikkan": lambda: job_store.reorder(selected, -1),
+        "Turunkan": lambda: job_store.reorder(selected, 1),
+        "Hapus antrean": lambda: job_store.remove_queued(selected),
+        "Ulangi": lambda: job_store.retry(selected),
+    }
+    operation = actions.get(action)
+    if operation is None:
+        return "Perintah antrean tidak dikenal.", queue_rows()
+    changed = operation()
+    QUEUE_WAKE.set()
+    return ("Perubahan antrean berhasil." if changed else
+            "Tidak ada perubahan. Pastikan ID benar dan status job sesuai aksi."), queue_rows()
+
+
+def queue_worker_loop():
+    """Run one persisted queue item at a time; queued work survives runtime loss."""
+    global ACTIVE_QUEUE_JOB_ID
+    while True:
+        job = job_store.claim_next()
+        if job is None:
+            QUEUE_WAKE.wait(timeout=5)
+            QUEUE_WAKE.clear()
+            continue
+        job_id = str(job["job_id"])
+        ACTIVE_QUEUE_JOB_ID = job_id
+        try:
+            args = json.loads(job["args_json"])
+            # Preview owns the same GPU/process lock. Wait rather than fail a
+            # queued job merely because a preview is currently rendering.
+            while JOB_LOCK.locked():
+                time.sleep(1)
+            _run_job_background(*args)
+            state = read_job_state()
+            progress = float(state.get("progress", 0) or 0)
+            status_text = str(state.get("status", ""))
+            output_path = state.get("output")
+            if progress >= 100 and output_path and Path(output_path).is_file():
+                final_status = "completed"
+                job_store.update_job(job_id, status=final_status, progress=100,
+                                     eta="00:00:00", output=output_path,
+                                     completed_at=time.time(), error=None)
+            elif "dihentikan" in status_text.lower():
+                job_store.update_job(job_id, status="cancelled", eta="Dihentikan",
+                                     error=status_text)
+            elif any(word in status_text.lower() for word in ("gagal", "error", "tidak ditemukan")):
+                job_store.update_job(job_id, status="failed", eta="Gagal",
+                                     error=status_text)
+            else:
+                job_store.update_job(job_id, status="interrupted", eta="Perlu diperiksa",
+                                     error=status_text or "Worker berhenti sebelum status selesai.")
+        except Exception as exc:
+            message = f"{type(exc).__name__}: {exc}"
+            log(f"Queue job {job_id} gagal: {message}")
+            job_store.update_job(job_id, status="failed", eta="Gagal", error=message)
+        finally:
+            ACTIVE_QUEUE_JOB_ID = None
+            QUEUE_WAKE.set()
+
+
+def start_queue_worker():
+    thread = threading.Thread(target=queue_worker_loop, daemon=True, name="enhancement-queue")
+    thread.start()
+    return thread
 
 
 def save_profile(
@@ -692,6 +786,36 @@ def make_app():
         )
         stop_button.click(request_stop, outputs=status, concurrency_limit=4, concurrency_id="job-control")
 
+        gr.Markdown("## Manajemen antrean")
+        gr.Markdown(
+            "Job yang ditambahkan akan diproses satu per satu sesuai urutan. "
+            "Antrean dan riwayat tersimpan di SQLite lokal Colab dengan backup ke Google Drive."
+        )
+        queue_table = gr.Dataframe(
+            headers=["ID job", "Video", "Status", "Progres (%)", "ETA", "Posisi"],
+            value=queue_rows(), datatype=["str", "str", "str", "number", "str", "number"],
+            interactive=False, wrap=True, label="Antrean dan riwayat job",
+        )
+        with gr.Row():
+            queue_job_id = gr.Textbox(label="ID job", placeholder="Salin ID job dari tabel")
+            queue_refresh = gr.Button("Refresh antrean")
+        with gr.Row():
+            queue_up = gr.Button("Naikkan")
+            queue_down = gr.Button("Turunkan")
+            queue_remove = gr.Button("Hapus antrean", variant="stop")
+            queue_retry = gr.Button("Ulangi job gagal/terputus")
+        queue_action_status = gr.Textbox(label="Status manajemen antrean", interactive=False)
+        queue_refresh.click(refresh_queue_view, outputs=queue_table)
+        queue_up.click(lambda jid: manage_queue(jid, "Naikkan"),
+                       inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+        queue_down.click(lambda jid: manage_queue(jid, "Turunkan"),
+                         inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+        queue_remove.click(lambda jid: manage_queue(jid, "Hapus antrean"),
+                           inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+        queue_retry.click(lambda jid: manage_queue(jid, "Ulangi"),
+                          inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+        state_timer.tick(refresh_queue_view, inputs=None, outputs=queue_table, show_progress="hidden")
+
     return demo
 
 
@@ -721,7 +845,10 @@ def recover_interrupted_job() -> None:
 
 
 def main():
+    job_store.initialize()
+    job_store.migrate_legacy_state(read_job_state())
     recover_interrupted_job()
+    start_queue_worker()
     username = "anime-" + secrets.token_hex(3)
     password = secrets.token_urlsafe(12)
     log(f"Login Gradio: username={username} password={password}")
