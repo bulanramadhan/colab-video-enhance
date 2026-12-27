@@ -320,6 +320,12 @@ class Anime4KCPPBackend:
             executable = next(iter(cached_bin.rglob("ac_cli")), None)
         if executable is None:
             raise RuntimeError("Executable ac_cli Anime4KCPP tidak ditemukan.")
+        local_bin = Path("/content/AnimeEnhancerBin/anime4kcpp")
+        shutil.rmtree(local_bin, ignore_errors=True)
+        shutil.copytree(cached_bin, local_bin, dirs_exist_ok=True)
+        executable = next(iter(local_bin.rglob("ac_cli")), None)
+        if executable is None:
+            raise RuntimeError("Gagal menyalin executable Anime4KCPP ke penyimpanan runtime lokal.")
         self.binary = executable
         os.environ["LD_LIBRARY_PATH"] = str(self.binary.parent) + os.pathsep + os.environ.get("LD_LIBRARY_PATH", "")
         self.model = str(settings.get("model", "acnet-legacy-gan"))
@@ -364,11 +370,16 @@ class RealCUGANBackend:
             candidates = list(cache.rglob("realcugan-ncnn-vulkan"))
         if not candidates:
             raise RuntimeError("Executable realcugan-ncnn-vulkan tidak ditemukan setelah ekstraksi.")
-        self.binary = candidates[0]
+        cached_binary = candidates[0]
+        cached_model_dir = cached_binary.parent / "models-se"
+        if not cached_model_dir.is_dir():
+            raise RuntimeError(f"Model Real-CUGAN models-se tidak ditemukan: {cached_model_dir}")
+        local_dir = Path("/content/AnimeEnhancerBin/realcugan")
+        shutil.rmtree(local_dir, ignore_errors=True)
+        shutil.copytree(cached_binary.parent, local_dir, dirs_exist_ok=True)
+        self.binary = local_dir / cached_binary.name
         self.binary.chmod(self.binary.stat().st_mode | 0o111)
-        self.model_dir = self.binary.parent / "models-se"
-        if not self.model_dir.is_dir():
-            raise RuntimeError(f"Model Real-CUGAN models-se tidak ditemukan: {self.model_dir}")
+        self.model_dir = local_dir / "models-se"
         self.scale = int(settings.get("scale", 2))
         self.noise = int(settings.get("noise_level", 0))
         self.tile = int(settings.get("tile", 0))
