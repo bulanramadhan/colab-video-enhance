@@ -327,6 +327,7 @@ class Anime4KCPPBackend:
         if executable is None:
             raise RuntimeError("Gagal menyalin executable Anime4KCPP ke penyimpanan runtime lokal.")
         self.binary = executable
+        self.binary.chmod(self.binary.stat().st_mode | 0o111)
         os.environ["LD_LIBRARY_PATH"] = str(self.binary.parent) + os.pathsep + os.environ.get("LD_LIBRARY_PATH", "")
         self.model = str(settings.get("model", "acnet-legacy-gan"))
         self.processor = str(settings.get("processor", "cpu"))
