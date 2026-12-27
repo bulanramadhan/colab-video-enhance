@@ -109,6 +109,39 @@ def apply_preset(preset: str):
     return (*values, f"Preset {preset} diterapkan. Nilai lanjutan tetap dapat diubah.")
 
 
+def apply_profile_to_controls(name: str, preset: str):
+    """Load a profile into visible controls; later user edits remain authoritative."""
+    if not name or name == "(Tanpa profil)":
+        values = (*preset_values(preset), 20, 2, True)
+        notice = "Tanpa profil. Menggunakan preset dan nilai web yang terlihat."
+        return (*values, notice)
+    config = deep_merge(load_default_config(), load_profile(name))
+    target = config.get("target", {})
+    upscale = config.get("upscale", {})
+    image = config.get("image", {})
+    temporal = config.get("temporal", {})
+    output = config.get("output", {})
+    values = (
+        int(target.get("width", 1280)),
+        int(target.get("height", 720)),
+        int(target.get("fps", 30)),
+        bool(upscale.get("enabled", False)),
+        bool(temporal.get("interpolation_enabled", False)),
+        float(image.get("denoise_strength", 0)),
+        float(image.get("sharpen_strength", 0)),
+        float(image.get("detail_recovery", 0)),
+        float(image.get("line_art_strength", 0)),
+        float(temporal.get("temporal_denoise_strength", 0)),
+        float(temporal.get("temporal_consistency_strength", 0)),
+        str(output.get("video_codec", "h264_nvenc")),
+        int(output.get("crf", 20)),
+        int(upscale.get("batch_size", 2)),
+        bool(upscale.get("half_precision", True)),
+        bool(target.get("preserve_aspect_ratio", True)),
+    )
+    return (*values, f"Profil '{name}' dimuat ke kontrol. Perubahan web setelah ini menjadi nilai akhir.")
+
+
 def refresh_video_choices():
     choices = list_videos()
     return gr.update(choices=choices, value=choices[0] if choices else None)
@@ -471,6 +504,14 @@ def make_app():
         output = gr.Video(label="Hasil enhancement", interactive=False)
 
         refresh_videos.click(refresh_video_choices, outputs=video)
+        profile.change(
+            apply_profile_to_controls,
+            inputs=[profile, preset],
+            outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                     denoise, sharpen, detail, line_art, temporal_denoise,
+                     temporal_consistency, codec, crf, batch_size, fp16,
+                     preserve_aspect, profile_notice],
+        )
         refresh_profile_button = gr.Button(visible=False)
         refresh_profile_button.click(refresh_profile_choices, outputs=profile)
         preview_button.click(preview_video, inputs=video, outputs=[preview, preview_status])
