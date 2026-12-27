@@ -78,6 +78,13 @@ def read_job_state() -> dict:
 
 def poll_job_state():
     state = read_job_state()
+    queue = job_store.list_jobs(1)
+    if queue and queue[0]["status"] == "queued":
+        queued = queue[0]
+        paused = job_store.is_queue_paused()
+        prefix = "Antrean dijeda" if paused else "Menunggu antrean"
+        return (f"{prefix}: {queued['source']} ({queued['job_id']})", 0.0,
+                "Dijeda" if paused else "Menunggu", state.get("logs", ""), None)
     output = state.get("output")
     if output and not Path(output).is_file():
         output = None
