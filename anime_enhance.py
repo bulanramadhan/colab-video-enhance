@@ -670,45 +670,53 @@ def process_video(source, cfg):
     if output.exists() and not cfg["output"].get("overwrite", False):
         LOG.warning("Lewati karena output sudah ada dan overwrite=false: %s", output)
         return output
-    # Avoid running a costly super-resolution model when the requested output
-    # is no larger than the source image. In Fast mode (for example 1430x720
-    # -> 1280x720), Real-ESRGAN would create a much larger x4 image only for
-    # fit_frame() to downscale it again. Keep the normal resize/postprocess path.
+    # Skip any super-resolution backend when fitting the source to the target
+    # canvas would not enlarge it. For stretch mode, both source dimensions must
+    # meet the requested dimensions before the model can be skipped.
     upscale_settings = cfg.get("upscale", {})
     upscale_backend_name = str(upscale_settings.get("backend", "realesrgan")).lower()
     target = cfg["target"]
-    if upscale_settings.get("enabled", True) and upscale_backend_name == "realesrgan":
-        if target.get("preserve_aspect_ratio", True):
-            requested_scale = min(
-                int(target["width"]) / info["width"],
-                int(target["height"]) / info["height"],
-            )
-        else:
-            requested_scale = min(
-                int(target["width"]) / info["width"],
-                int(target["height"]) / info["height"],
-            )
-        if requested_scale <= 1.0:
-            LOG.info(
-                "AI upscaling dilewati: sumber %dx%d sudah memenuhi/melebihi area output %dx%d "
-                "(skala fit %.3fx). Menghindari inferensi x4 yang kemudian hanya dikecilkan.",
-                info["width"], info["height"], int(target["width"]), int(target["height"]),
-                requested_scale,
-            )
-            backend = None
-        else:
-            backend = make_backend(cfg)
+    backend_started = time.perf_counter()
+    requested_scale = min(
+        int(target["width"]) / info["width"],
+        int(target["height"]) / info["height"],
+    )
+    if not target.get("preserve_aspect_ratio", True):
+        already_meets_target = (
+            info["width"] >= int(target["width"])
+            and info["height"] >= int(target["height"])
+        )
+    else:
+        already_meets_target = requested_scale <= 1.0
+    if upscale_settings.get("enabled", True) and already_meets_target:
+        LOG.info(
+            "AI upscaling dilewati: sumber %dx%d sudah memenuhi/melebihi target %dx%d "
+            "(skala fit %.3fx).",
+            info["width"], info["height"], int(target["width"]), int(target["height"]),
+            requested_scale,
+        )
+        backend = None
     else:
         backend = make_backend(cfg)
+    backend_init_seconds = time.perf_counter() - backend_started
     LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     partial_output = output.with_name(output.stem + ".partial" + output.suffix)
     partial_output.unlink(missing_ok=True)
     work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
+    stage_times = {
+        "backend_init": backend_init_seconds, "extract_frames": 0.0,
+        "ai_inference": 0.0, "frame_read_write": 0.0,
+        "resize": 0.0, "filters": 0.0, "temporal": 0.0,
+        "encode_mux": 0.0,
+    }
+    total_started = time.perf_counter()
     try:
         frames_in, frames_out = work / "input", work / "output"
         frames_in.mkdir(); frames_out.mkdir()
+        extract_started = time.perf_counter()
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(source), "-map", "0:v:0", "-vsync", "0", str(frames_in / "%08d.png")], "Mengekstrak frame")
+        stage_times["extract_frames"] += time.perf_counter() - extract_started
         files = sorted(frames_in.glob("*.png"))
         limit = int(cfg["processing"].get("max_frames", 0))
         if limit > 0:
@@ -729,31 +737,48 @@ def process_video(source, cfg):
                     selected_files.append(link)
                 files = selected_files
             batch_output_dir = work / "upscaled"
+            ai_started = time.perf_counter()
             backend.enhance_files(files, batch_output_dir)
+            stage_times["ai_inference"] += time.perf_counter() - ai_started
         previous_frame = None
         processing_started = time.perf_counter()
         last_report = processing_started
         for index, path in enumerate(files, 1):
             frame_started = time.perf_counter()
-            frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
+            read_started = time.perf_counter()
+            input_frame = (batch_output_dir / path.name) if batch_output_dir is not None else path
+            frame = cv2.imread(str(input_frame), cv2.IMREAD_COLOR)
+            stage_times["frame_read_write"] += time.perf_counter() - read_started
             if frame is None:
-                raise RuntimeError(f"Gagal membaca frame: {path.name}")
-            if batch_output_dir is not None:
-                frame = cv2.imread(str(batch_output_dir / path.name), cv2.IMREAD_COLOR)
-                if frame is None:
-                    raise RuntimeError(f"Gagal membaca frame hasil upscaler: {path.name}")
-            elif backend:
+                raise RuntimeError(f"Gagal membaca frame: {input_frame.name}")
+            if backend and batch_output_dir is None:
                 if index == 1:
                     LOG.info("Inference AI frame pertama dimulai (model sudah dimuat; tile=%s)...",
                              cfg["upscale"].get("tile", "auto"))
+                ai_started = time.perf_counter()
                 frame = backend.enhance(frame)
-            frame = postprocess(frame, cfg["image"])
+                stage_times["ai_inference"] += time.perf_counter() - ai_started
+
+            # Resize/canvas-fit first to cap the pixel count processed by CPU
+            # filters. This avoids filtering a 4x model output before shrinking it.
+            resize_started = time.perf_counter()
             frame = fit_frame(frame, target)
+            stage_times["resize"] += time.perf_counter() - resize_started
+
+            filter_started = time.perf_counter()
+            frame = postprocess(frame, cfg["image"])
+            stage_times["filters"] += time.perf_counter() - filter_started
+
+            temporal_started = time.perf_counter()
             frame = temporal_stabilize(frame, previous_frame, cfg["temporal"])
+            stage_times["temporal"] += time.perf_counter() - temporal_started
             previous_frame = frame.copy()
+
             dest = frames_out / path.name
+            write_started = time.perf_counter()
             if not cv2.imwrite(str(dest), frame):
                 raise RuntimeError(f"Gagal menulis frame: {dest.name}")
+            stage_times["frame_read_write"] += time.perf_counter() - write_started
             now = time.perf_counter()
             if index == 1 or index == len(files) or index % 5 == 0:
                 elapsed = now - processing_started
@@ -777,6 +802,7 @@ def process_video(source, cfg):
         if cfg["output"].get("keep_subtitles", False):
             subtitle_args = ["-map", "1:s?", "-c:s", "mov_text" if container.lower() in ("mp4", "mov") else "copy"]
         faststart_args = ["-movflags", "+faststart"] if container.lower() == "mp4" else []
+        encode_started = time.perf_counter()
         if interpolation and target_fps > fps + 0.01 and interpolation_backend == "rife":
             intermediate = work / "pre_rife.mp4"
             interpolated = work / "rife_interpolated.mp4"
@@ -839,6 +865,7 @@ def process_video(source, cfg):
             cmd += encode_args
             cmd += audio_args + subtitle_args + faststart_args + [str(partial_output)]
             run(cmd, "Menyusun video dan mempertahankan audio")
+        stage_times["encode_mux"] += time.perf_counter() - encode_started
         if not partial_output.is_file() or partial_output.stat().st_size < 1024:
             raise RuntimeError("File output sementara tidak terbentuk atau ukurannya tidak valid.")
         check = probe(partial_output)
@@ -847,6 +874,10 @@ def process_video(source, cfg):
         if cfg["temporal"].get("interpolation_enabled") and target_fps > fps + 0.01 and check["fps"] < target_fps * 0.98:
             raise RuntimeError(f"FPS output tidak mencapai target: {check['fps']:.3f} < {target_fps:.3f}")
         os.replace(partial_output, output)
+        stage_times["total"] = time.perf_counter() - total_started
+        LOG.info("Durasi tahap (detik): %s", " | ".join(
+            f"{name}={seconds:.2f}" for name, seconds in stage_times.items()
+        ))
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
         if backend is not None and hasattr(backend, "temp"):
