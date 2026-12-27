@@ -544,9 +544,14 @@ def run_job(*args):
 
 def queue_rows():
     rows = job_store.list_jobs(100)
+    labels = {
+        "queued": "Menunggu", "running": "Diproses", "interrupted": "Terputus",
+        "failed": "Gagal", "cancelled": "Dibatalkan", "completed": "Selesai",
+    }
     return [
-        [row["job_id"], row["source"], row["status"], round(float(row["progress"] or 0), 1),
-         row["eta"], row["position"] if row["status"] == "queued" else None]
+        [row["job_id"], row["source"], labels.get(row["status"], row["status"]),
+         round(float(row["progress"] or 0), 1), row["eta"],
+         row["position"] if row["status"] == "queued" else None]
         for row in rows
     ]
 
