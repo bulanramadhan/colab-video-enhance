@@ -58,6 +58,12 @@ if ! timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
         exit 1
     fi
 fi
+if grep -Fq "[colab] Session '$SESSION_NAME' not found." "$STATUS_FILE"; then
+    echo "[ERROR] Session tidak tersedia; bootstrap dihentikan agar tidak memakai runtime yang salah."
+    exit 1
+fi
+mkdir -p "$HOME/.cache/colab-video-enhance"
+: > "$HOME/.cache/colab-video-enhance/anime-enhance-gradio.created"
 cat "$STATUS_FILE"
 cat >"$TMP_DIR/check_drive.py" <<'PY'
 import os
