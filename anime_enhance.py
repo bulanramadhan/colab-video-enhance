@@ -1057,7 +1057,7 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output, backe
             raise RuntimeError(
                 f"Resolusi output tidak sesuai target: {check['width']}x{check['height']}"
             )
-        if use_rife and check["fps"] < requested_fps * 0.98:
+        if (use_rife or use_minterpolate) and check["fps"] < requested_fps * 0.98:
             raise RuntimeError(
                 f"FPS output tidak mencapai target: {check['fps']:.3f} < {requested_fps:.3f}"
             )
