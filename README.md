@@ -44,7 +44,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Audio/metadata/chapter preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg with partial-file validation and atomic finalization | Codec/container matrix needs verification |
 | Legacy Anime4K GLSL shader playback | Not part of this file-based enhancement worker; Anime4KCPP v3 CNN upscaling is implemented | Separate mpv/plugin workflow, not a pending video-worker feature |
 | Learned temporal restoration network | Not included; motion-compensated temporal denoise/consistency is implemented | Optional advanced model outside the current feature scope |
-| Automated preflight tests | 11 worker tests plus 5 SQLite queue tests, with `py_compile` before Gradio starts | Added; Colab execution pending |
+| Automated preflight tests | 12 worker tests plus 5 SQLite queue tests, with `py_compile` before Gradio starts | Added; Colab execution pending |
 | Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
@@ -111,7 +111,7 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 ## Security
 
 - `.env` is ignored by Git and should have restrictive local permissions.
-- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and all 11 worker unit tests before launching the Gradio server.
+- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and all 12 worker unit tests before launching the Gradio server.
 - Use a dedicated read-only fine-grained token and revoke it if exposed.
 - The Colab runtime and execution logs remain within the user's Google account.
 
