@@ -230,8 +230,9 @@ engine = choose("Pilih engine AI upscaling:", [
     ("4", "Nonaktif - tanpa AI upscaling"),
 ], "1")
 if engine == "1":
+    # Preserve the scale and tile chosen by the quality preset/custom settings.
     data["upscale"].update(enabled=True, backend="realesrgan",
-        model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
+        model="RealESRGAN_x4plus_anime_6B", half_precision=True)
 elif engine == "2":
     data["upscale"].update(enabled=True, backend="realcugan",
         scale=2, noise_level=0, tile=0, gpu_id=0)
