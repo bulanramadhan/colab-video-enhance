@@ -455,9 +455,14 @@ def process_video(source, cfg):
             rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
             runner = work / "rife_runner.py"
             runner.write_text(
-                "import runpy, sys, numpy as np\n"
+                "import runpy, sys, numpy as np, torch\n"
                 "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\n"
                 "    if not hasattr(np, n): setattr(np, n, v)\n"
+                "_torch_load = torch.load\n"
+                "def _trusted_checkpoint_load(*a, **kw):\n"
+                "    kw.setdefault('weights_only', False)\n"
+                "    return _torch_load(*a, **kw)\n"
+                "torch.load = _trusted_checkpoint_load\n"
                 "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
                 "runpy.run_path(sys.argv[0], run_name='__main__')\n",
                 encoding="utf-8"
