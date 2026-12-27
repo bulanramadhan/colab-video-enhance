@@ -121,7 +121,9 @@ def ensure_python_dependencies():
     LOG.info("Memasang paket inference Real-ESRGAN tanpa mengubah Torch/torchvision...")
     subprocess.run([
         sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
-        "basicsr==1.4.2", "realesrgan==0.3.0"
+        "basicsr==1.4.2", "realesrgan==0.3.0",
+        "addict", "future", "lmdb", "PyYAML", "requests",
+        "scikit-image", "scipy", "tqdm", "yapf"
     ], check=True)
     # BasicSR 1.4.2 imports a torchvision module removed by newer torchvision.
     try:
@@ -296,6 +298,8 @@ def process_video(source, cfg):
     if interpolation and interpolation_backend not in ("ffmpeg_minterpolate",):
         raise RuntimeError(f"Backend interpolasi {interpolation_backend} belum tersedia. Gunakan ffmpeg_minterpolate atau nonaktifkan interpolasi.")
     backend = make_backend(cfg)
+    LOG.info("Upscale backend: %s", cfg["upscale"].get("backend", "disabled") if backend else "disabled")
+    LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     out_dir = Path(cfg["output"].get("directory") or source.parent)
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = cfg["output"].get("suffix", "_enhanced")
