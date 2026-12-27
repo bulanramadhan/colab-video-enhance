@@ -181,6 +181,32 @@ os.makedirs(P["output_dir"], exist_ok=True)
 os.makedirs(P["log_dir"], exist_ok=True)
 server_log = os.path.join(P["log_dir"], "gradio-server.log")
 pid_file = os.path.join(P["log_dir"], "gradio-server.pid")
+def show_access_info(wait_seconds=90):
+    import re, time
+    deadline = time.time() + wait_seconds
+    shown = set()
+    while time.time() < deadline:
+        try:
+            with open(server_log, encoding="utf-8", errors="replace") as stream:
+                lines = stream.readlines()
+        except OSError:
+            lines = []
+        for line in lines:
+            clean = line.strip()
+            if ("Login Gradio:" in clean or "public URL:" in clean or "Running on public URL:" in clean):
+                if clean not in shown:
+                    print("[GRADIO] " + clean, flush=True)
+                    shown.add(clean)
+        if any(re.search(r"https://[a-zA-Z0-9.-]+\\.gradio\\.live", line) for line in lines):
+            return True
+        time.sleep(2)
+    print("[WARN] Link publik belum ditemukan di log. Cuplikan log terbaru:", flush=True)
+    try:
+        with open(server_log, encoding="utf-8", errors="replace") as stream:
+            print("".join(stream.readlines()[-40:]), flush=True)
+    except OSError:
+        pass
+    return False
 # Reuse a live server instead of launching a duplicate after Termux reconnects.
 try:
     old_pid = int(open(pid_file, encoding="utf-8").read().strip())
@@ -189,6 +215,7 @@ try:
     if app in cmdline:
         print("[OK] Gradio sudah berjalan sebagai proses mandiri. PID=" + str(old_pid), flush=True)
         print("[INFO] Log persisten: " + server_log, flush=True)
+        show_access_info()
         raise SystemExit(0)
 except (OSError, ValueError, ProcessLookupError):
     pass
@@ -210,9 +237,7 @@ if process.poll() is not None:
     raise RuntimeError("Gradio gagal start (exit " + str(process.returncode) + "):\\n" + "".join(tail))
 print("[OK] Gradio berjalan mandiri. PID=" + str(process.pid), flush=True)
 print("[INFO] Server log: " + server_log, flush=True)
-with open(server_log, encoding="utf-8", errors="replace") as stream:
-    tail = stream.readlines()[-60:]
-print("".join(tail), flush=True)
+show_access_info()
 '''
 source = source.replace("__PAYLOAD__", repr(json.dumps(payload)))
 with open(output, "w", encoding="utf-8") as stream:
