@@ -796,7 +796,7 @@ def read_raw_bgr_frame(stream, width, height):
     return np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 3).copy()
 
 
-def process_video_pipe(source, cfg, info, backend, output, partial_output):
+def process_video_pipe(source, cfg, info, backend, output, partial_output, backend_init_seconds=0.0):
     """Decode/encode raw frames through FFmpeg pipes, including optional RIFE."""
     target = cfg["target"]
     temporal = cfg["temporal"]
@@ -901,6 +901,7 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
     started = time.perf_counter()
     processing_started = started
     stage_times = {
+        "backend_init": backend_init_seconds,
         "ai_inference": 0.0, "resize": 0.0, "filters": 0.0,
         "temporal": 0.0, "frame_pipe_io": 0.0,
         "ffmpeg_decode": 0.0, "ffmpeg_encode_mux": 0.0, "rife": 0.0,
@@ -1152,9 +1153,11 @@ def process_video(source, cfg):
     LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     partial_output = output.with_name(output.stem + ".partial" + output.suffix)
-    if backend is None or isinstance(backend, AnimeVideoV3Backend):
-        return process_video_pipe(source, cfg, info, backend, output, partial_output)
     partial_output.unlink(missing_ok=True)
+    if backend is None or isinstance(backend, AnimeVideoV3Backend):
+        return process_video_pipe(
+            source, cfg, info, backend, output, partial_output, backend_init_seconds
+        )
     work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
     stage_times = {
         "backend_init": backend_init_seconds, "extract_frames": 0.0,
