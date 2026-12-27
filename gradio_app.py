@@ -684,6 +684,47 @@ def save_profile(
     return f"Profil tersimpan: {destination.name}", gr.update(choices=list_profiles(), value=name.strip())
 
 
+
+def upload_source_videos(files):
+    """Copy one or more Gradio uploads into the persistent Drive source folder."""
+    if not files:
+        return gr.update(choices=list_videos(), value=None), "Pilih video terlebih dahulu."
+    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    if not isinstance(files, (list, tuple)):
+        files = [files]
+    saved, skipped, errors = [], [], []
+    for item in files:
+        raw_path = getattr(item, "name", None) or getattr(item, "path", None) or item
+        try:
+            source = Path(str(raw_path)).expanduser().resolve()
+            if not source.is_file() or source.suffix.lower() not in VIDEO_EXTENSIONS:
+                skipped.append(source.name if source.name else str(raw_path))
+                continue
+            destination = SOURCE_DIR / source.name
+            if destination.exists():
+                if source.stat().st_size == destination.stat().st_size:
+                    skipped.append(source.name)
+                    continue
+                stem, suffix = source.stem, source.suffix
+                counter = 2
+                while destination.exists():
+                    destination = SOURCE_DIR / f"{stem}_{counter}{suffix}"
+                    counter += 1
+            shutil.copy2(source, destination)
+            saved.append(destination.name)
+        except Exception as exc:
+            errors.append(f"{raw_path}: {type(exc).__name__}: {exc}")
+    choices = list_videos()
+    selected = saved[-1] if saved else (choices[0] if choices else None)
+    message = []
+    if saved:
+        message.append(f"Berhasil menyimpan {len(saved)} video ke Google Drive/source: " + ", ".join(saved))
+    if skipped:
+        message.append("Dilewati (format tidak didukung atau file sudah ada): " + ", ".join(skipped))
+    if errors:
+        message.append("Gagal: " + " | ".join(errors))
+    return gr.update(choices=choices, value=selected), "\\n".join(message) or "Tidak ada video yang diunggah."
+
 def make_app():
     SOURCE_DIR.mkdir(parents=True, exist_ok=True)
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
@@ -694,171 +735,191 @@ def make_app():
     restored_output = restored.get("output")
     if restored_output and not Path(restored_output).is_file():
         restored_output = None
-
     profiles = list_profiles()
 
-    with gr.Blocks(title="Anime Video Enhancement", theme=gr.themes.Soft()) as demo:
-        gr.Markdown(
-            "# Anime Video Enhancement\n"
-            "Pemrosesan berjalan di Google Colab GPU T4. Video sumber dan hasil menggunakan Google Drive."
+    custom_css = """
+    .gradio-container {max-width: 1440px !important; margin: 0 auto !important;}
+    .app-hero {padding: 26px 30px; border-radius: 18px; margin-bottom: 16px;
+      background: linear-gradient(120deg, #172554 0%, #1e3a8a 52%, #312e81 100%); color: white;}
+    .app-hero h1 {font-size: clamp(25px, 4vw, 36px); margin: 0 0 8px 0; color: white;}
+    .app-hero p {opacity: .88; margin: 0; font-size: 15px;}
+    .section-card {border: 1px solid var(--border-color-primary); border-radius: 15px; padding: 16px;}
+    .muted-note {color: var(--body-text-color-subdued); font-size: 13px;}
+    footer {display:none !important;}
+    """
+    with gr.Blocks(title="Anime Video Studio", theme=gr.themes.Soft(), css=custom_css) as demo:
+        gr.HTML(
+            '<div class="app-hero"><h1>Anime Video Studio</h1>'
+            '<p>Studio peningkatan kualitas video anime · Google Colab GPU T4 · Google Drive</p></div>'
         )
-        with gr.Row():
-            video = gr.Dropdown(
-                label="Video dari Drive / source",
-                choices=videos,
-                value=videos[0] if videos else None,
-                scale=5,
-            )
-            refresh_videos = gr.Button("Refresh", scale=1)
-        with gr.Row():
-            preview_button = gr.Button("Pratinjau hasil 5 detik", variant="secondary")
-            preview_status = gr.Textbox(label="Status preview", interactive=False)
-        preview = gr.Video(label="Preview hasil enhancement (5 detik)", interactive=False)
-        preview_logs = gr.Textbox(label="Log preview", lines=8, max_lines=16, interactive=False)
+        with gr.Tabs():
+            with gr.Tab("Beranda & Upload", id="home"):
+                gr.Markdown("### Perpustakaan video")
+                gr.Markdown("Upload video dari perangkat atau pilih video yang sudah tersimpan di Google Drive.")
+                with gr.Row():
+                    with gr.Column(scale=3, elem_classes=["section-card"]):
+                        upload_files = gr.File(
+                            label="Upload video dari perangkat",
+                            file_count="multiple",
+                            file_types=sorted(VIDEO_EXTENSIONS),
+                            type="filepath",
+                        )
+                        upload_button = gr.Button("Upload ke folder source", variant="primary")
+                        upload_status = gr.Markdown("Format: MP4, MKV, AVI, MOV, WEBM, M4V.")
+                    with gr.Column(scale=2, elem_classes=["section-card"]):
+                        gr.Markdown("#### Folder sumber")
+                        video = gr.Dropdown(
+                            label="Pilih video untuk diproses",
+                            choices=videos,
+                            value=videos[0] if videos else None,
+                            interactive=True,
+                        )
+                        with gr.Row():
+                            refresh_videos = gr.Button("Refresh daftar")
+                            open_enhance_hint = gr.Markdown("Pilih tab **Enhancement** untuk mengatur kualitas.")
+                upload_button.click(
+                    upload_source_videos, inputs=upload_files,
+                    outputs=[video, upload_status],
+                )
+                refresh_videos.click(refresh_video_choices, outputs=video)
+                gr.Markdown("### Status pemrosesan")
+                status = gr.Textbox(label="Status job", value=restored.get("status", "Siap."), interactive=False)
+                with gr.Row():
+                    progress = gr.Number(label="Progres (%)", value=float(restored.get("progress", 0) or 0), precision=1, interactive=False)
+                    eta = gr.Textbox(label="Estimasi sisa", value=restored.get("eta", "—"), interactive=False)
+                output = gr.Video(label="Hasil enhancement terakhir", value=restored_output, interactive=False)
+                logs = gr.Textbox(label="Log worker langsung", value=restored.get("logs", ""), lines=10, max_lines=18, interactive=False)
+                state_timer = gr.Timer(value=3.0, active=True)
+                state_timer.tick(
+                    poll_job_state, inputs=None,
+                    outputs=[status, progress, eta, logs, output],
+                    show_progress="hidden",
+                )
 
-        gr.Markdown("## Pengaturan")
-        with gr.Row():
-            preset = gr.Radio(
-                ["Cepat", "Seimbang", "Bagus"],
-                value="Cepat",
-                label="Preset kualitas",
-            )
-            profile = gr.Dropdown(
-                choices=profiles,
-                value="(Tanpa profil)",
-                label="Profil Drive / bawaan",
-                scale=2,
-            )
-        profile_notice = gr.Markdown(
-            "**Prioritas konfigurasi:** profil menjadi nilai dasar; semua kontrol web di bawah "
-            "diterapkan setelah profil dan menjadi nilai akhir."
-        )
-        with gr.Row():
-            width = gr.Dropdown([1280, 1920, 2560, 3840], value=1280, label="Lebar output")
-            height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
-            fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output / batas sampling")
-        with gr.Row():
-            enable_upscale = gr.Checkbox(value=True, label="AI upscaling (realesr-animevideov3 CUDA; otomatis skip bila tidak perlu)")
-            enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
-            preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
-        with gr.Accordion("Lanjutan", open=False):
-            with gr.Row():
-                denoise = gr.Slider(0, 1, value=0, step=0.05, label="Denoise (berat / CPU)")
-                sharpen = gr.Slider(0, 1, value=0, step=0.05, label="Sharpen")
-            with gr.Row():
-                detail = gr.Slider(0, 1, value=0, step=0.05, label="Detail recovery")
-                line_art = gr.Slider(0, 1, value=0, step=0.05, label="Line-art enhancement")
-            with gr.Row():
-                temporal_denoise = gr.Slider(0, 1, value=0, step=0.05, label="Temporal denoise")
-                temporal_consistency = gr.Slider(0, 1, value=0, step=0.05, label="Temporal consistency")
-            with gr.Row():
-                codec = gr.Radio(["h264_nvenc", "hevc_nvenc"], value="h264_nvenc", label="Encoder GPU")
-                crf = gr.Slider(14, 30, value=20, step=1, label="Kualitas (CRF)")
-            with gr.Row():
-                batch_size = gr.Dropdown([1, 2, 3, 4, 6], value=2, label="Batch frame GPU")
-                fp16 = gr.Checkbox(value=True, label="FP16")
-            gr.Markdown("Filter default mati agar jalur cepat tidak menghabiskan waktu pada filter CPU. Model AI: realesr-animevideov3 (CUDA, FP16). Batch dapat diturunkan jika VRAM penuh.")
-        with gr.Row():
-            profile_name = gr.Textbox(label="Nama profil untuk disimpan", placeholder="contoh: anime-fast")
-            save_profile_button = gr.Button("Simpan profil")
-        save_profile_status = gr.Textbox(label="Status profil", interactive=False)
+            with gr.Tab("Enhancement", id="enhance"):
+                gr.Markdown("### Pengaturan enhancement")
+                gr.Markdown("Pilih preset sebagai titik awal, lalu sesuaikan resolusi, FPS, dan filter.")
+                with gr.Row():
+                    preset = gr.Radio(["Cepat", "Seimbang", "Bagus"], value="Cepat", label="Preset kualitas")
+                    profile = gr.Dropdown(choices=profiles, value="(Tanpa profil)", label="Muat profil", scale=2)
+                profile_notice = gr.Markdown("Profil menjadi nilai dasar; kontrol di halaman ini menjadi nilai akhir.")
+                with gr.Row():
+                    width = gr.Dropdown([1280, 1920, 2560, 3840], value=1280, label="Lebar output")
+                    height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
+                    fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output")
+                with gr.Row():
+                    enable_upscale = gr.Checkbox(value=True, label="AI upscaling (Real-ESRGAN CUDA)")
+                    enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
+                    preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
+                with gr.Accordion("Pengaturan lanjutan", open=False):
+                    with gr.Row():
+                        denoise = gr.Slider(0, 1, value=0, step=0.05, label="Denoise")
+                        sharpen = gr.Slider(0, 1, value=0, step=0.05, label="Sharpen")
+                    with gr.Row():
+                        detail = gr.Slider(0, 1, value=0, step=0.05, label="Detail recovery")
+                        line_art = gr.Slider(0, 1, value=0, step=0.05, label="Line-art enhancement")
+                    with gr.Row():
+                        temporal_denoise = gr.Slider(0, 1, value=0, step=0.05, label="Temporal denoise")
+                        temporal_consistency = gr.Slider(0, 1, value=0, step=0.05, label="Temporal consistency")
+                    with gr.Row():
+                        codec = gr.Radio(["h264_nvenc", "hevc_nvenc"], value="h264_nvenc", label="Encoder GPU")
+                        crf = gr.Slider(14, 30, value=20, step=1, label="Kualitas output (CRF)")
+                    with gr.Row():
+                        batch_size = gr.Dropdown([1, 2, 3, 4, 6], value=2, label="Batch frame GPU")
+                        fp16 = gr.Checkbox(value=True, label="FP16")
+                    gr.Markdown('<div class="muted-note">Filter default dinonaktifkan agar proses dasar lebih cepat. Batch dapat diturunkan jika VRAM penuh.</div>')
+                with gr.Row():
+                    preview_button = gr.Button("Buat preview 5 detik", variant="secondary")
+                    start_button = gr.Button("Tambahkan ke antrean", variant="primary")
+                    stop_button = gr.Button("Stop proses aktif", variant="stop")
+                preview_status = gr.Textbox(label="Status preview", interactive=False)
+                preview = gr.Video(label="Preview enhancement 5 detik", interactive=False)
+                preview_logs = gr.Textbox(label="Log preview", lines=6, max_lines=12, interactive=False)
 
-        gr.Markdown("## Proses")
-        with gr.Row():
-            start_button = gr.Button("Mulai enhancement", variant="primary")
-            stop_button = gr.Button("Stop", variant="stop")
-        status = gr.Textbox(label="Status job", value=restored.get("status", "Siap."), interactive=False)
-        with gr.Row():
-            progress = gr.Number(label="Progres (%)", value=float(restored.get("progress", 0) or 0), precision=1, interactive=False)
-            eta = gr.Textbox(label="Estimasi sisa (ETA)", value=restored.get("eta", "—"), interactive=False)
-        logs = gr.Textbox(label="Log worker (live)", value=restored.get("logs", ""), lines=18, max_lines=30, interactive=False)
-        output = gr.Video(label="Hasil enhancement", value=restored_output, interactive=False)
-        state_timer = gr.Timer(value=3.0, active=True)
-        state_timer.tick(poll_job_state, inputs=None, outputs=[status, progress, eta, logs, output], show_progress="hidden")
+                profile.change(
+                    apply_profile_to_controls,
+                    inputs=[profile, preset],
+                    outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                             denoise, sharpen, detail, line_art, temporal_denoise,
+                             temporal_consistency, codec, crf, batch_size, fp16,
+                             preserve_aspect, profile_notice],
+                )
+                preset.change(
+                    apply_preset,
+                    inputs=preset,
+                    outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                             denoise, sharpen, detail, line_art, temporal_denoise,
+                             temporal_consistency, codec, profile_notice],
+                )
+                preview_button.click(
+                    preview_video,
+                    inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                            enable_interpolation, denoise, sharpen, detail, line_art,
+                            temporal_denoise, temporal_consistency, codec, crf,
+                            batch_size, fp16, preserve_aspect],
+                    outputs=[preview, preview_status, preview_logs],
+                    concurrency_limit=1, concurrency_id="enhancement-job",
+                )
+                start_button.click(
+                    run_job,
+                    inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                            enable_interpolation, denoise, sharpen, detail, line_art,
+                            temporal_denoise, temporal_consistency, codec, crf,
+                            batch_size, fp16, preserve_aspect],
+                    outputs=[status, progress, eta, logs, output],
+                    concurrency_limit=1, concurrency_id="enhancement-job",
+                )
+                stop_button.click(request_stop, outputs=status, concurrency_limit=4, concurrency_id="job-control")
 
-        refresh_videos.click(refresh_video_choices, outputs=video)
-        profile.change(
-            apply_profile_to_controls,
-            inputs=[profile, preset],
-            outputs=[width, height, fps, enable_upscale, enable_interpolation,
-                     denoise, sharpen, detail, line_art, temporal_denoise,
-                     temporal_consistency, codec, crf, batch_size, fp16,
-                     preserve_aspect, profile_notice],
-        )
-        refresh_profile_button = gr.Button(visible=False)
-        refresh_profile_button.click(refresh_profile_choices, outputs=profile)
-        preview_button.click(
-            preview_video,
-            inputs=[video, preset, profile, width, height, fps, enable_upscale,
-                    enable_interpolation, denoise, sharpen, detail, line_art,
-                    temporal_denoise, temporal_consistency, codec, crf,
-                    batch_size, fp16, preserve_aspect],
-            outputs=[preview, preview_status, preview_logs],
-            concurrency_limit=1,
-            concurrency_id="enhancement-job",
-        )
-        preset.change(
-            apply_preset,
-            inputs=preset,
-            outputs=[width, height, fps, enable_upscale, enable_interpolation,
-                     denoise, sharpen, detail, line_art, temporal_denoise,
-                     temporal_consistency, codec, profile_notice],
-        )
-        save_profile_button.click(
-            save_profile,
-            inputs=[profile_name, preset, width, height, fps, enable_upscale,
-                    enable_interpolation, denoise, sharpen, detail, line_art,
-                    temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect],
-            outputs=[save_profile_status, profile],
-        )
-        start_button.click(
-            run_job,
-            inputs=[video, preset, profile, width, height, fps, enable_upscale,
-                    enable_interpolation, denoise, sharpen, detail, line_art,
-                    temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect],
-            outputs=[status, progress, eta, logs, output],
-            concurrency_limit=1,
-            concurrency_id="enhancement-job",
-        )
-        stop_button.click(request_stop, outputs=status, concurrency_limit=4, concurrency_id="job-control")
+            with gr.Tab("Antrean", id="queue"):
+                gr.Markdown("### Manajemen antrean")
+                gr.Markdown("Job diproses satu per satu. Antrean disimpan di SQLite lokal Colab dan dicadangkan ke Google Drive.")
+                queue_table = gr.Dataframe(
+                    headers=["ID job", "Video", "Status", "Progres (%)", "ETA", "Posisi"],
+                    value=queue_rows(), datatype=["str", "str", "str", "number", "str", "number"],
+                    interactive=False, wrap=True, label="Antrean dan riwayat job",
+                )
+                with gr.Row():
+                    queue_job_id = gr.Textbox(label="ID job", placeholder="Salin ID job dari tabel")
+                    queue_refresh = gr.Button("Refresh antrean")
+                with gr.Row():
+                    queue_up = gr.Button("Naikkan")
+                    queue_down = gr.Button("Turunkan")
+                    queue_remove = gr.Button("Hapus antrean", variant="stop")
+                    queue_retry = gr.Button("Ulangi job gagal/terputus")
+                with gr.Row():
+                    queue_pause = gr.Button("Jeda antrean")
+                    queue_resume = gr.Button("Lanjutkan antrean", variant="primary")
+                queue_action_status = gr.Textbox(label="Status manajemen antrean", interactive=False)
+                queue_refresh.click(refresh_queue_view, outputs=queue_table)
+                queue_up.click(lambda jid: manage_queue(jid, "Naikkan"), inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+                queue_down.click(lambda jid: manage_queue(jid, "Turunkan"), inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+                queue_remove.click(lambda jid: manage_queue(jid, "Hapus antrean"), inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+                queue_retry.click(lambda jid: manage_queue(jid, "Ulangi"), inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+                queue_pause.click(lambda: set_queue_paused(True), outputs=[queue_action_status, queue_table])
+                queue_resume.click(lambda: set_queue_paused(False), outputs=[queue_action_status, queue_table])
+                state_timer.tick(refresh_queue_view, inputs=None, outputs=queue_table, show_progress="hidden")
 
-        gr.Markdown("## Manajemen antrean")
-        gr.Markdown(
-            "Job yang ditambahkan akan diproses satu per satu sesuai urutan. "
-            "Antrean dan riwayat tersimpan di SQLite lokal Colab dengan backup ke Google Drive."
-        )
-        queue_table = gr.Dataframe(
-            headers=["ID job", "Video", "Status", "Progres (%)", "ETA", "Posisi"],
-            value=queue_rows(), datatype=["str", "str", "str", "number", "str", "number"],
-            interactive=False, wrap=True, label="Antrean dan riwayat job",
-        )
-        with gr.Row():
-            queue_job_id = gr.Textbox(label="ID job", placeholder="Salin ID job dari tabel")
-            queue_refresh = gr.Button("Refresh antrean")
-        with gr.Row():
-            queue_up = gr.Button("Naikkan")
-            queue_down = gr.Button("Turunkan")
-            queue_remove = gr.Button("Hapus antrean", variant="stop")
-            queue_retry = gr.Button("Ulangi job gagal/terputus")
-        with gr.Row():
-            queue_pause = gr.Button("Jeda antrean")
-            queue_resume = gr.Button("Lanjutkan antrean", variant="primary")
-        queue_action_status = gr.Textbox(label="Status manajemen antrean", interactive=False)
-        queue_refresh.click(refresh_queue_view, outputs=queue_table)
-        queue_up.click(lambda jid: manage_queue(jid, "Naikkan"),
-                       inputs=queue_job_id, outputs=[queue_action_status, queue_table])
-        queue_down.click(lambda jid: manage_queue(jid, "Turunkan"),
-                         inputs=queue_job_id, outputs=[queue_action_status, queue_table])
-        queue_remove.click(lambda jid: manage_queue(jid, "Hapus antrean"),
-                           inputs=queue_job_id, outputs=[queue_action_status, queue_table])
-        queue_retry.click(lambda jid: manage_queue(jid, "Ulangi"),
-                          inputs=queue_job_id, outputs=[queue_action_status, queue_table])
-        queue_pause.click(lambda: set_queue_paused(True), outputs=[queue_action_status, queue_table])
-        queue_resume.click(lambda: set_queue_paused(False), outputs=[queue_action_status, queue_table])
-        state_timer.tick(refresh_queue_view, inputs=None, outputs=queue_table, show_progress="hidden")
+            with gr.Tab("Profil", id="profiles"):
+                gr.Markdown("### Profil konfigurasi")
+                gr.Markdown("Simpan kombinasi pengaturan sebagai profil di Google Drive agar dapat digunakan kembali.")
+                with gr.Row():
+                    profile_name = gr.Textbox(label="Nama profil", placeholder="misalnya anime-1080p")
+                    save_profile_button = gr.Button("Simpan pengaturan saat ini", variant="primary")
+                save_profile_status = gr.Textbox(label="Status profil", interactive=False)
+                refresh_profile_button = gr.Button("Refresh daftar profil")
+                refresh_profile_button.click(refresh_profile_choices, outputs=profile)
+                save_profile_button.click(
+                    save_profile,
+                    inputs=[profile_name, preset, width, height, fps, enable_upscale,
+                            enable_interpolation, denoise, sharpen, detail, line_art,
+                            temporal_denoise, temporal_consistency, codec, crf, batch_size,
+                            fp16, preserve_aspect],
+                    outputs=[save_profile_status, profile],
+                )
+                gr.Markdown(f"**Lokasi penyimpanan:** `{PROFILE_DIR}`")
 
     return demo
-
 
 def recover_interrupted_job() -> None:
     """Do not present a stale persisted 'running' state after this server starts."""
