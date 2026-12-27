@@ -64,6 +64,6 @@
   "processing": {
     "max_frames": 0,
     "keep_temp": false,
-    "device": "auto"
+    "device": "cuda"
   }
 }
