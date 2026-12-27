@@ -40,6 +40,8 @@ COLAB_REPO_DIR="${COLAB_REPO_DIR:-/content/colab-video-enhance}"
 DRIVE_SOURCE="${DRIVE_SOURCE:-$DEFAULT_FOLDER}"
 DRIVE_OUTPUT="${DRIVE_OUTPUT:-$DEFAULT_FOLDER/Enhanced}"
 DRIVE_LOG_DIR="${DRIVE_LOG_DIR:-$DEFAULT_FOLDER/EnhancerLogs}"
+DRIVE_PROFILE_DIR="${DRIVE_PROFILE_DIR:-$DEFAULT_FOLDER/EnhancerProfiles}"
+DRIVE_MODEL_DIR="${DRIVE_MODEL_DIR:-$DEFAULT_FOLDER/EnhancerModels}"
 DEFAULT_CONFIG="${DEFAULT_CONFIG:-config/default.json}"
 
 echo "============================================================"
@@ -79,14 +81,19 @@ OUTPUT_PATH="${OUTPUT_PATH:-$DRIVE_OUTPUT}"
 read -r -p "Config JSON lokal (kosong = default): " CONFIG_OVERRIDE
 CONFIG_PATH="${CONFIG_OVERRIDE:-$SCRIPT_DIR/$DEFAULT_CONFIG}"
 [[ -f "$CONFIG_PATH" ]] || { echo "[ERROR] Config tidak ditemukan: $CONFIG_PATH"; exit 1; }
+read -r -p "Nama profil Drive (kosong = tanpa profil): " PROFILE_NAME
 
-python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" "$DRIVE_LOG_DIR" <<'PY'
+python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" "$DRIVE_LOG_DIR" "$DRIVE_PROFILE_DIR" "$DRIVE_MODEL_DIR" "$PROFILE_NAME" <<'PY'
 import json, sys
-out, cfg, source, dest, log_dir = sys.argv[1:]
+out, cfg, source, dest, log_dir, profile_dir, model_dir, profile = sys.argv[1:]
 with open(cfg, encoding="utf-8") as f: data = json.load(f)
 data.setdefault("input", {})["path"] = source
 data.setdefault("output", {})["directory"] = dest
-data.setdefault("runtime", {})["log_dir"] = log_dir
+runtime = data.setdefault("runtime", {})
+runtime["log_dir"] = log_dir
+runtime["profile_dir"] = profile_dir
+runtime["model_dir"] = model_dir
+if profile.strip(): runtime["profile"] = profile.strip()
 with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
 print("[OK] Konfigurasi proses disiapkan.")
 PY
