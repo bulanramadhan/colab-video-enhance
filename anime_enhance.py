@@ -878,6 +878,8 @@ def main():
     gpu_report()
     require_cuda_for_job(cfg)
     require_nvenc(cfg["output"].get("video_codec", "hevc_nvenc"))
+    if cfg.get("temporal", {}).get("interpolation_enabled") and str(cfg.get("temporal", {}).get("interpolation_backend", "")).lower() == "rife":
+        require_nvenc("h264_nvenc")
     if source.is_file():
         videos = [source]
     else:
