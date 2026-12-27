@@ -80,6 +80,8 @@ def validate_config(cfg):
     target = cfg["target"]
     if int(target.get("width", 0)) < 2 or int(target.get("height", 0)) < 2:
         raise ValueError("Target width dan height harus lebih besar dari 1.")
+    if int(target["width"]) % 2 or int(target["height"]) % 2:
+        raise ValueError("Target width dan height harus genap untuk kompatibilitas yuv420p.")
     if float(cfg["temporal"].get("target_fps", target.get("fps", 24))) <= 0:
         raise ValueError("Target FPS harus lebih besar dari 0.")
     if not 0 <= int(cfg["output"].get("crf", 18)) <= 51:
@@ -98,6 +100,12 @@ def validate_config(cfg):
         raise ValueError("output.audio_mode harus 'copy' atau 'encode'.")
     if cfg["processing"].get("device", "auto") not in ("auto", "cuda", "cpu"):
         raise ValueError("processing.device harus auto, cuda, atau cpu.")
+    backend = str(cfg["upscale"].get("backend", "realesrgan")).lower()
+    if backend not in ("realesrgan", "realcugan", "anime4kcpp"):
+        raise ValueError("upscale.backend harus realesrgan, realcugan, atau anime4kcpp.")
+    interpolation_backend = str(cfg["temporal"].get("interpolation_backend", "ffmpeg_minterpolate")).lower()
+    if interpolation_backend not in ("ffmpeg_minterpolate", "rife"):
+        raise ValueError("temporal.interpolation_backend harus ffmpeg_minterpolate atau rife.")
     for key in ("contrast", "saturation", "gamma"):
         value = float(cfg["image"].get(key, 1))
         if value <= 0 or value > 4:
@@ -423,6 +431,23 @@ def postprocess(frame, settings):
     return frame
 
 
+def fit_frame(frame, target):
+    """Resize into the target canvas without cropping or distorting the source."""
+    tw, th = int(target["width"]), int(target["height"])
+    if target.get("preserve_aspect_ratio", True):
+        scale = min(tw / frame.shape[1], th / frame.shape[0])
+        nw = max(1, round(frame.shape[1] * scale))
+        nh = max(1, round(frame.shape[0] * scale))
+        resized = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LANCZOS4)
+        canvas = np.zeros((th, tw, 3), dtype=np.uint8)
+        x, y = (tw - nw) // 2, (th - nh) // 2
+        canvas[y:y + nh, x:x + nw] = resized
+        return canvas
+    if target.get("crop", False):
+        raise ValueError("crop=true tidak didukung; desain default mempertahankan seluruh gambar.")
+    return cv2.resize(frame, (tw, th), interpolation=cv2.INTER_LANCZOS4)
+
+
 def make_backend(cfg):
     settings = cfg["upscale"]
     if not settings.get("enabled", True):
@@ -513,19 +538,7 @@ def process_video(source, cfg):
             if backend:
                 frame = backend.enhance(frame)
             frame = postprocess(frame, cfg["image"])
-            tw, th = int(target["width"]), int(target["height"])
-            if target.get("preserve_aspect_ratio", True):
-                scale = min(tw / frame.shape[1], th / frame.shape[0])
-                nw, nh = max(1, round(frame.shape[1] * scale)), max(1, round(frame.shape[0] * scale))
-                frame = cv2.resize(frame, (nw, nh), interpolation=cv2.INTER_LANCZOS4)
-                canvas = np.zeros((th, tw, 3), dtype=np.uint8)
-                x, y = (tw - nw) // 2, (th - nh) // 2
-                canvas[y:y+nh, x:x+nw] = frame
-                frame = canvas
-            else:
-                if target.get("crop", False):
-                    raise ValueError("crop=true tidak didukung; desain default mempertahankan seluruh gambar.")
-                frame = cv2.resize(frame, (tw, th), interpolation=cv2.INTER_LANCZOS4)
+            frame = fit_frame(frame, target)
             frame = temporal_stabilize(frame, previous_frame, cfg["temporal"])
             previous_frame = frame.copy()
             dest = frames_out / path.name
