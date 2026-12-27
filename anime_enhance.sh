@@ -118,11 +118,16 @@ except OSError: pass
 P = json.loads(__PAYLOAD__)
 repo, branch, dest, header = P["repo"], P["branch"], P["repo_dir"], P["header"]
 def git(args):
-    cmd = ["git"]
+    env = os.environ.copy()
     if header:
-        cmd += ["-c", "http.extraheader=" + header]
-    cmd += args
-    subprocess.run(cmd, check=True)
+        env["GIT_CONFIG_COUNT"] = "1"
+        env["GIT_CONFIG_KEY_0"] = "http.extraheader"
+        env["GIT_CONFIG_VALUE_0"] = header
+    proc = subprocess.run(["git"] + args, env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, text=True)
+    if proc.returncode:
+        detail = "\\n".join(proc.stdout.splitlines()[-25:])
+        raise RuntimeError("Git operation failed (credentials redacted).\\n" + detail)
 os.makedirs(os.path.dirname(dest), exist_ok=True)
 if os.path.isdir(os.path.join(dest, ".git")):
     remote = subprocess.check_output(["git", "-C", dest, "remote", "get-url", "origin"], text=True).strip()
