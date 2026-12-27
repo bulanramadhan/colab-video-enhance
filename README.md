@@ -29,7 +29,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Audio/metadata/chapter preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg with partial-file validation and atomic finalization | Codec/container matrix needs verification |
 | Legacy Anime4K GLSL shader playback | Not part of this file-based enhancement worker; Anime4KCPP v3 CNN upscaling is implemented | Separate mpv/plugin workflow, not a pending video-worker feature |
 | Learned temporal restoration network | Not included; motion-compensated temporal denoise/consistency is implemented | Optional advanced model outside the current feature scope |
-| Automated worker preflight tests | Seven unit tests run before every Colab job | Added; first Colab run pending |\n| Full sample-based quality and performance audit | Not run | Pending |
+| Automated worker preflight tests | Eight unit tests run before every Colab job | Added; first Colab run pending |\n| Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
 
