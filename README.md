@@ -28,7 +28,7 @@ Code is committed. No end-to-end Colab runtime or visual-quality audit has been 
 | Motion-compensated temporal denoise/consistency | Farneback optical flow with confidence-gated temporal blending | Needs motion/scene-cut quality audit |
 | Audio preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg | Codec/container matrix needs verification |
 | Anime4K GLSL shader chain | Not integrated; Anime4KCPP CNN backend is available separately | Pending as a distinct shader pipeline |
-| Temporal denoise/consistency model | Not integrated | Pending |
+| Learned temporal restoration network | Not integrated; current temporal path is optical-flow-guided blending | Optional future backend |
 | Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
