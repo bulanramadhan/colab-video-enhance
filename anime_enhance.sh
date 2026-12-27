@@ -192,7 +192,7 @@ mode = choose("Mode kualitas:", [
     ("4", "Kustom - atur parameter utama sendiri"),
 ], "2")
 if mode == "1":
-    data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=2, tile=256, half_precision=True)
+    data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=2, tile=512, half_precision=True)
     data["target"].update(width=1280, height=720, fps=30)
     data["temporal"]["interpolation_enabled"] = False
     data["output"].update(video_codec="h264_nvenc", crf=20, preset="veryfast")
