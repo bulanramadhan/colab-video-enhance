@@ -5,9 +5,9 @@ readonly REPO_URL="https://github.com/bulanramadhan/colab-video-enhance.git"
 readonly BRANCH="gradio-ui"
 readonly REPO_DIR="/content/colab-video-enhance"
 readonly DRIVE_BASE="/content/drive/MyDrive/colab-projects/video-enhance"
-readonly SCRIPT_DIR="$(cd "$(dirname "\${BASH_SOURCE[0]}")" && pwd)"
+readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ENV_FILE="$SCRIPT_DIR/.env"
-readonly TMP_DIR="$(mktemp -d "\${TMPDIR:-$PREFIX/tmp}/anime-gradio.XXXXXX")"
+readonly TMP_DIR="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/anime-gradio.XXXXXX")"
 readonly BOOTSTRAP="$TMP_DIR/launch_gradio.py"
 readonly STATUS_FILE="$TMP_DIR/colab-status.txt"
 cleanup() { [[ -n "$TMP_DIR" && -d "$TMP_DIR" ]] && rm -rf "$TMP_DIR"; }
@@ -68,7 +68,7 @@ if ! grep -q "DRIVE_MOUNTED=1" "$TMP_DIR/drive-check.txt"; then
     grep -q "DRIVE_MOUNTED=1" "$TMP_DIR/drive-check.txt" || { echo "[ERROR] Google Drive belum ter-mount."; exit 1; }
 fi
 echo "[OK] Google Drive siap."
-python - "$BOOTSTRAP" "$REPO_URL" "$BRANCH" "$REPO_DIR" "$DRIVE_BASE" "\${GITHUB_TOKEN:-}" <<'PY'
+python - "$BOOTSTRAP" "$REPO_URL" "$BRANCH" "$REPO_DIR" "$DRIVE_BASE" "${GITHUB_TOKEN:-}" <<'PY'
 import base64, json, sys
 output, repo, branch, repo_dir, drive_base, token = sys.argv[1:]
 header = ""
