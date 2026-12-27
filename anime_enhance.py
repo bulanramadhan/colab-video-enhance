@@ -266,6 +266,31 @@ def require_tools():
             raise RuntimeError(f"{name} tidak tersedia setelah instalasi.")
 
 
+def ffmpeg_video_args(codec, preset, quality, pixel_format):
+    """Use NVIDIA NVENC when selected; never silently fall back to software encoding."""
+    if codec in ("h264_nvenc", "hevc_nvenc"):
+        nvenc_preset = {"slow": "p7", "medium": "p5", "fast": "p4", "veryfast": "p2"}.get(str(preset), "p5")
+        return ["-c:v", codec, "-preset", nvenc_preset, "-rc", "vbr",
+                "-cq", str(quality), "-b:v", "0", "-pix_fmt", pixel_format]
+    return ["-c:v", codec, "-preset", str(preset), "-crf", str(quality), "-pix_fmt", pixel_format]
+
+
+def require_nvenc(codec):
+    if codec not in ("h264_nvenc", "hevc_nvenc"):
+        raise RuntimeError(
+            f"GPU encoding diwajibkan, tetapi codec '{codec}' bukan NVENC. "
+            "Gunakan h264_nvenc atau hevc_nvenc; software encoder libx264/libx265 tidak diizinkan."
+        )
+    result = subprocess.run(["ffmpeg", "-hide_banner", "-encoders"],
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode or codec not in result.stdout:
+        raise RuntimeError(
+            f"FFmpeg tidak menyediakan encoder {codec}. Pastikan runtime Colab memiliki "
+            "FFmpeg dengan dukungan NVIDIA NVENC. Worker tidak akan fallback ke CPU."
+        )
+    LOG.info("Encoder video GPU tersedia: %s (NVENC)", codec)
+
+
 def gpu_report():
     LOG.info("Python: %s", sys.version.split()[0])
     try:
@@ -698,9 +723,10 @@ def process_video(source, cfg):
             if index == 1 or index == len(files) or index % 25 == 0:
                 LOG.info("Frame %d/%d (%.1f%%)", index, len(files), index * 100 / len(files))
         fps = info["fps"] or 24.0
-        video_codec = cfg["output"].get("video_codec", "libx265")
-        preset = str(cfg["output"].get("preset", "slow"))
+        video_codec = cfg["output"].get("video_codec", "hevc_nvenc")
+        preset = str(cfg["output"].get("preset", "medium"))
         crf = str(cfg["output"].get("crf", 18))
+        encode_args = ffmpeg_video_args(video_codec, preset, crf, pixel_format)
         pixel_format = str(cfg["output"].get("pixel_format", "yuv420p"))
         audio_args = (["-c:a", "copy"] if cfg["output"].get("audio_mode", "copy") == "copy"
                       else ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")])
@@ -712,8 +738,8 @@ def process_video(source, cfg):
             intermediate = work / "pre_rife.mp4"
             interpolated = work / "rife_interpolated.mp4"
             run(["ffmpeg", "-hide_banner", "-y", "-framerate", f"{fps:.8f}", "-i",
-                 str(frames_out / "%08d.png"), "-an", "-c:v", "libx264", "-preset", "ultrafast",
-                 "-crf", "10", "-pix_fmt", "yuv420p", str(intermediate)], "Menyusun video sementara untuk RIFE")
+                 str(frames_out / "%08d.png"), "-an", "-c:v", "h264_nvenc", "-preset", "p2", "-rc", "vbr",
+                 "-cq", "10", "-b:v", "0", "-pix_fmt", "yuv420p", str(intermediate)], "Menyusun video sementara untuk RIFE")
             runtime = cfg.get("runtime", {})
             rife_repo = Path(runtime.get("rife_repo_dir", "/content/ECCV2022-RIFE"))
             rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
@@ -749,7 +775,7 @@ def process_video(source, cfg):
             mux = ["ffmpeg", "-hide_banner", "-y", "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
                    "-vf", f"fps={target_fps:g}"]
-            mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
+            mux += encode_args
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
                 mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() in ("mp4", "mov") else "copy"]
@@ -767,7 +793,7 @@ def process_video(source, cfg):
                 LOG.info("Interpolasi optical-flow: %.3f -> %.3f FPS", fps, target_fps)
             else:
                 LOG.info("FPS output dipertahankan: %.3f", fps)
-            cmd += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
+            cmd += encode_args
             cmd += audio_args + subtitle_args + faststart_args + [str(partial_output)]
             run(cmd, "Menyusun video dan mempertahankan audio")
         if not partial_output.is_file() or partial_output.stat().st_size < 1024:
@@ -851,6 +877,7 @@ def main():
         Path(model_dir).mkdir(parents=True, exist_ok=True)
     gpu_report()
     require_cuda_for_job(cfg)
+    require_nvenc(cfg["output"].get("video_codec", "hevc_nvenc"))
     if source.is_file():
         videos = [source]
     else:
