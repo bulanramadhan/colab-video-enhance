@@ -650,7 +650,8 @@ def process_video(source, cfg):
             rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
             runner = work / "rife_runner.py"
             runner.write_text(
-                "import runpy, sys, numpy as np, torch\n"
+                "import runpy, sys, os, numpy as np, torch\n"
+                "if os.environ.get('ANIME_RIFE_FORCE_CPU') == '1': torch.cuda.is_available = lambda: False\n"
                 "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\n"
                 "    if not hasattr(np, n): setattr(np, n, v)\n"
                 "_torch_load = torch.load\n"
@@ -668,11 +669,14 @@ def process_video(source, cfg):
                         "--fps", str(rife_native_fps), "--exp", str(rife_exp), "--model", str(rife_model)]
             try:
                 import torch
-                if bool(temporal.get("half_precision", True)) and torch.cuda.is_available():
+                if bool(temporal.get("half_precision", True)) and cfg["processing"].get("device", "auto") != "cpu" and torch.cuda.is_available():
                     rife_cmd.append("--fp16")
             except Exception:
                 pass
-            run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo))
+            rife_env = os.environ.copy()
+            if cfg["processing"].get("device", "auto") == "cpu":
+                rife_env["ANIME_RIFE_FORCE_CPU"] = "1"
+            run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo), env=rife_env)
             mux = ["ffmpeg", "-hide_banner", "-y", "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
                    "-vf", f"fps={target_fps:g}"]
