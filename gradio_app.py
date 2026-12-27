@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""Authenticated Gradio front end for the Colab anime enhancement worker."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import re
+import secrets
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from collections import deque
+from pathlib import Path
+
+import gradio as gr
+
+REPO_DIR = Path(__file__).resolve().parent
+DRIVE_ROOT = Path("/content/drive/MyDrive/colab-projects/video-enhance")
+SOURCE_DIR = DRIVE_ROOT / "source"
+OUTPUT_DIR = DRIVE_ROOT / "output"
+PROFILE_DIR = DRIVE_ROOT / "profiles"
+MODEL_DIR = DRIVE_ROOT / "models"
+LOG_DIR = DRIVE_ROOT / "log"
+WORKER = REPO_DIR / "anime_enhance.py"
+DEFAULT_CONFIG = REPO_DIR / "config" / "default.json"
+VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"}
+
+JOB_LOCK = threading.Lock()
+STATE_LOCK = threading.Lock()
+ACTIVE_PROCESS: subprocess.Popen[str] | None = None
+STOP_REQUESTED = threading.Event()
+RECENT_LOGS: deque[str] = deque(maxlen=500)
+PROGRESS_RE = re.compile(
+    r"Progres\s+(\d+)/(\d+)\s+\(([\d.]+)%\).*?estimasi sisa\s+([0-9:]+)",
+    re.IGNORECASE,
+)
+
+
+def log(message: str) -> None:
+    line = f"[GRADIO] {message}"
+    print(line, flush=True)
+    with STATE_LOCK:
+        RECENT_LOGS.append(line)
+
+
+def deep_merge(base: dict, override: dict) -> dict:
+    result = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(result.get(key), dict):
+            result[key] = deep_merge(result[key], value)
+        else:
+            result[key] = copy.deepcopy(value)
+    return result
+
+
+def load_default_config() -> dict:
+    with DEFAULT_CONFIG.open("r", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def list_videos() -> list[str]:
+    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    return sorted(
+        path.name for path in SOURCE_DIR.iterdir()
+        if path.is_file() and path.suffix.lower() in VIDEO_EXTENSIONS
+    )
+
+
+def list_profiles() -> list[str]:
+    names = {"(Tanpa profil)"}
+    for root in (PROFILE_DIR, REPO_DIR / "profiles" / "custom"):
+        if root.is_dir():
+            names.update(path.stem for path in root.glob("*.json") if path.is_file())
+    return ["(Tanpa profil)", *sorted(names - {"(Tanpa profil)"})]
+
+
+def load_profile(name: str) -> dict:
+    if not name or name == "(Tanpa profil)":
+        return {}
+    safe_name = Path(name).name
+    candidates = (
+        PROFILE_DIR / f"{safe_name}.json",
+        REPO_DIR / "profiles" / "custom" / f"{safe_name}.json",
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            with candidate.open("r", encoding="utf-8") as stream:
+                value = json.load(stream)
+            if not isinstance(value, dict):
+                raise ValueError(f"Profil {safe_name} harus berupa object JSON.")
+            return value
+    raise FileNotFoundError(f"Profil tidak ditemukan: {safe_name}")
+
+
+def preset_values(preset: str):
+    if preset == "Cepat":
+        return 1280, 720, 30, False, False, 0.0, 0.0, 0.0, 0.0, "h264_nvenc"
+    if preset == "Bagus":
+        return 1920, 1080, 60, True, True, 0.0, 0.20, 0.25, 0.15, "hevc_nvenc"
+    return 1920, 1080, 60, True, False, 0.0, 0.15, 0.20, 0.10, "h264_nvenc"
+
+
+def apply_preset(preset: str):
+    values = preset_values(preset)
+    return (*values, f"Preset {preset} diterapkan. Nilai lanjutan tetap dapat diubah.")
+
+
+def refresh_video_choices():
+    choices = list_videos()
+    return gr.update(choices=choices, value=choices[0] if choices else None)
+
+
+def refresh_profile_choices():
+    choices = list_profiles()
+    return gr.update(choices=choices, value="(Tanpa profil)")
+
+
+def preview_video(filename: str):
+    if not filename:
+        raise gr.Error("Pilih video dari folder source terlebih dahulu.")
+    source = (SOURCE_DIR / Path(filename).name).resolve()
+    if source.parent != SOURCE_DIR.resolve() or not source.is_file():
+        raise gr.Error("File sumber tidak ditemukan atau nama file tidak valid.")
+    preview_dir = Path(tempfile.mkdtemp(prefix="anime-preview-", dir="/content"))
+    preview_path = preview_dir / "preview-5s.mp4"
+    command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-ss", "0", "-i", str(source), "-t", "5", "-an",
+        "-vf", "scale='min(960,iw)':-2",
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
+        "-movflags", "+faststart", str(preview_path),
+    ]
+    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    if result.returncode or not preview_path.is_file():
+        raise gr.Error("Gagal membuat preview 5 detik: " + result.stdout[-1200:])
+    log(f"Preview dibuat: {source.name} (5 detik)")
+    return str(preview_path), f"Preview 5 detik siap: {source.name}"
+
+
+def build_job_config(
+    filename: str,
+    preset: str,
+    profile_name: str,
+    width: int,
+    height: int,
+    fps: int,
+    enable_upscale: bool,
+    enable_interpolation: bool,
+    denoise: float,
+    sharpen: float,
+    detail: float,
+    line_art: float,
+    codec: str,
+    crf: int,
+    tile: int,
+    fp16: bool,
+    preserve_aspect: bool,
+) -> tuple[dict, Path]:
+    if not filename:
+        raise ValueError("Pilih video dari folder source.")
+    source = (SOURCE_DIR / Path(filename).name).resolve()
+    if source.parent != SOURCE_DIR.resolve() or not source.is_file():
+        raise ValueError("File video tidak ditemukan di folder source.")
+    config = deep_merge(load_default_config(), load_profile(profile_name))
+
+    # Apply every visible web control AFTER loading the profile. This ordering
+    # is intentional: a selected profile is a base, never an invisible override.
+    config.setdefault("input", {})["path"] = str(source)
+    config.setdefault("output", {}).update(
+        directory=str(OUTPUT_DIR),
+        suffix="_enhanced",
+        container="mp4",
+        video_codec=codec,
+        crf=int(crf),
+        preset="p2" if codec.endswith("_nvenc") and preset == "Cepat" else "p4",
+        overwrite=True,
+        keep_subtitles=True,
+        audio_mode="copy",
+    )
+    config.setdefault("target", {}).update(
+        width=int(width), height=int(height), fps=int(fps),
+        preserve_aspect_ratio=bool(preserve_aspect), crop=False,
+    )
+    config.setdefault("upscale", {}).update(
+        enabled=bool(enable_upscale),
+        backend="realesrgan",
+        model="RealESRGAN_x4plus_anime_6B",
+        scale=4,
+        tile=int(tile),
+        half_precision=bool(fp16),
+    )
+    config.setdefault("image", {}).update(
+        denoise_strength=float(denoise),
+        deblur_strength=0.0,
+        sharpen_strength=float(sharpen),
+        detail_recovery=float(detail),
+        line_art_strength=float(line_art),
+    )
+    config.setdefault("temporal", {}).update(
+        interpolation_enabled=bool(enable_interpolation),
+        interpolation_backend="rife",
+        target_fps=int(fps),
+        half_precision=bool(fp16),
+    )
+    config.setdefault("processing", {}).update(device="cuda", keep_temp=False)
+    config.setdefault("runtime", {}).update(
+        log_dir=str(LOG_DIR),
+        profile_dir=str(PROFILE_DIR),
+        model_dir=str(MODEL_DIR),
+    )
+
+    # The worker currently supports Real-ESRGAN x4 anime_6B. Skip it when the
+    # source already meets the requested canvas; this is also enforced by worker.
+    return config, source
+
+
+def request_stop():
+    global ACTIVE_PROCESS
+    STOP_REQUESTED.set()
+    with STATE_LOCK:
+        process = ACTIVE_PROCESS
+    if process is not None and process.poll() is None:
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+            log("Perintah Stop dikirim ke worker.")
+            return "Menghentikan job..."
+        except ProcessLookupError:
+            return "Worker sudah berhenti."
+        except Exception as exc:
+            log(f"Gagal menghentikan worker: {exc}")
+            return f"Gagal menghentikan worker: {exc}"
+    return "Tidak ada job yang sedang berjalan."
+
+
+def run_job(
+    filename, preset, profile_name, width, height, fps, enable_upscale,
+    enable_interpolation, denoise, sharpen, detail, line_art, codec,
+    crf, tile, fp16, preserve_aspect,
+):
+    global ACTIVE_PROCESS
+    if not JOB_LOCK.acquire(blocking=False):
+        yield "Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.", None
+        return
+
+    STOP_REQUESTED.clear()
+    output_path = None
+    log_path = None
+    log_lines: deque[str] = deque(maxlen=500)
+    started = time.monotonic()
+    try:
+        config, source = build_job_config(
+            filename, preset, profile_name, width, height, fps,
+            enable_upscale, enable_interpolation, denoise, sharpen,
+            detail, line_art, codec, crf, tile, fp16, preserve_aspect,
+        )
+        OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+        LOG_DIR.mkdir(parents=True, exist_ok=True)
+        output_path = OUTPUT_DIR / f"{source.stem}_enhanced.mp4"
+        log_path = LOG_DIR / f"gradio-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        command = [
+            sys.executable, "-u", str(WORKER),
+            "--config-json", json.dumps(config, ensure_ascii=False),
+        ]
+        log(f"Memulai job: {source.name} | preset={preset} | profile={profile_name}")
+        log("Konfigurasi web diterapkan setelah profil; pilihan web menjadi nilai akhir.")
+        with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
+            process = subprocess.Popen(
+                command,
+                cwd=str(REPO_DIR),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                start_new_session=True,
+            )
+            with STATE_LOCK:
+                ACTIVE_PROCESS = process
+            progress = 0.0
+            eta = "Menghitung..."
+            status = "Memproses..."
+            assert process.stdout is not None
+            for raw_line in process.stdout:
+                line = raw_line.rstrip()
+                print(line, flush=True)
+                log_file.write(line + "\n")
+                log_lines.append(line)
+                match = PROGRESS_RE.search(line)
+                if match:
+                    progress = float(match.group(3))
+                    eta = match.group(4)
+                if STOP_REQUESTED.is_set():
+                    status = "Permintaan Stop diterima..."
+                yield status, progress, eta, "\n".join(log_lines), None
+            return_code = process.wait()
+            with STATE_LOCK:
+                ACTIVE_PROCESS = None
+            if STOP_REQUESTED.is_set():
+                status = "Job dihentikan pengguna."
+                progress = 0
+                eta = "Dihentikan"
+                log("Job dihentikan.")
+                yield status, progress, eta, "\n".join(log_lines), None
+                return
+            if return_code != 0:
+                status = f"Job gagal (exit {return_code})."
+                log(status)
+                yield status, progress, eta, "\n".join(log_lines), None
+                return
+        elapsed = time.monotonic() - started
+        if not output_path.is_file():
+            # Worker may use a configured container/suffix; discover only this
+            # source's newest output in the configured output directory.
+            candidates = sorted(
+                OUTPUT_DIR.glob(f"{source.stem}*_enhanced*.mp4"),
+                key=lambda path: path.stat().st_mtime,
+                reverse=True,
+            )
+            output_path = candidates[0] if candidates else None
+        if output_path and output_path.is_file():
+            status = f"Selesai dalam {elapsed / 60:.1f} menit. Output tersimpan di Drive."
+            log(f"Job selesai: {output_path} | durasi proses {elapsed:.1f}s")
+            yield status, 100, "00:00:00", "\n".join(log_lines), str(output_path)
+        else:
+            status = "Worker selesai tetapi file output tidak ditemukan."
+            log(status)
+            yield status, progress, "—", "\n".join(log_lines), None
+    except Exception as exc:
+        message = f"ERROR: {type(exc).__name__}: {exc}"
+        log(message)
+        log_lines.append(message)
+        yield message, 0, "—", "\n".join(log_lines), None
+    finally:
+        with STATE_LOCK:
+            ACTIVE_PROCESS = None
+        JOB_LOCK.release()
+
+
+def save_profile(
+    name, preset, width, height, fps, enable_upscale, enable_interpolation,
+    denoise, sharpen, detail, line_art, codec, crf, tile, fp16, preserve_aspect,
+):
+    safe = re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", (name or "").strip())
+    if not safe or name in (".", ".."):
+        raise gr.Error("Nama profil hanya boleh berisi huruf, angka, titik, garis bawah, dan tanda hubung.")
+    profile = {
+        "target": {
+            "width": int(width), "height": int(height), "fps": int(fps),
+            "preserve_aspect_ratio": bool(preserve_aspect), "crop": False,
+        },
+        "upscale": {
+            "enabled": bool(enable_upscale), "backend": "realesrgan",
+            "model": "RealESRGAN_x4plus_anime_6B", "scale": 4,
+            "tile": int(tile), "half_precision": bool(fp16),
+        },
+        "image": {
+            "denoise_strength": float(denoise), "deblur_strength": 0.0,
+            "sharpen_strength": float(sharpen), "detail_recovery": float(detail),
+            "line_art_strength": float(line_art),
+        },
+        "temporal": {
+            "interpolation_enabled": bool(enable_interpolation),
+            "interpolation_backend": "rife", "target_fps": int(fps),
+            "half_precision": bool(fp16),
+        },
+        "output": {"video_codec": codec, "crf": int(crf), "overwrite": True},
+    }
+    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    destination = PROFILE_DIR / f"{name.strip()}.json"
+    destination.write_text(json.dumps(profile, ensure_ascii=False, indent=2), encoding="utf-8")
+    log(f"Profil disimpan: {destination}")
+    return f"Profil tersimpan: {destination.name}", gr.update(choices=list_profiles(), value=name.strip())
+
+
+def make_app():
+    SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    PROFILE_DIR.mkdir(parents=True, exist_ok=True)
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    videos = list_videos()
+    profiles = list_profiles()
+
+    with gr.Blocks(title="Anime Video Enhancement", theme=gr.themes.Soft()) as demo:
+        gr.Markdown(
+            "# Anime Video Enhancement\n"
+            "Pemrosesan berjalan di Google Colab GPU T4. Video sumber dan hasil menggunakan Google Drive."
+        )
+        with gr.Row():
+            video = gr.Dropdown(
+                label="Video dari Drive / source",
+                choices=videos,
+                value=videos[0] if videos else None,
+                scale=5,
+            )
+            refresh_videos = gr.Button("Refresh", scale=1)
+        with gr.Row():
+            preview_button = gr.Button("Pratinjau 5 detik", variant="secondary")
+            preview_status = gr.Textbox(label="Status preview", interactive=False)
+        preview = gr.Video(label="Preview (5 detik)", interactive=False)
+
+        gr.Markdown("## Pengaturan")
+        with gr.Row():
+            preset = gr.Radio(
+                ["Cepat", "Seimbang", "Bagus"],
+                value="Cepat",
+                label="Preset kualitas",
+            )
+            profile = gr.Dropdown(
+                choices=profiles,
+                value="(Tanpa profil)",
+                label="Profil Drive / bawaan",
+                scale=2,
+            )
+        profile_notice = gr.Markdown(
+            "**Prioritas konfigurasi:** profil menjadi nilai dasar; semua kontrol web di bawah "
+            "diterapkan setelah profil dan menjadi nilai akhir."
+        )
+        with gr.Row():
+            width = gr.Dropdown([1280, 1920, 2560, 3840], value=1280, label="Lebar output")
+            height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
+            fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output")
+        with gr.Row():
+            enable_upscale = gr.Checkbox(value=False, label="AI upscaling (Real-ESRGAN CUDA)")
+            enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
+            preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
+        with gr.Accordion("Lanjutan", open=False):
+            with gr.Row():
+                denoise = gr.Slider(0, 1, value=0, step=0.05, label="Denoise (berat / CPU)")
+                sharpen = gr.Slider(0, 1, value=0, step=0.05, label="Sharpen")
+            with gr.Row():
+                detail = gr.Slider(0, 1, value=0, step=0.05, label="Detail recovery")
+                line_art = gr.Slider(0, 1, value=0, step=0.05, label="Line-art enhancement")
+            with gr.Row():
+                codec = gr.Radio(["h264_nvenc", "hevc_nvenc"], value="h264_nvenc", label="Encoder GPU")
+                crf = gr.Slider(14, 30, value=20, step=1, label="Kualitas (CRF)")
+            with gr.Row():
+                tile = gr.Dropdown([128, 192, 256, 384, 512, 0], value=512, label="Tile AI (0 = auto)")
+                fp16 = gr.Checkbox(value=True, label="FP16")
+            gr.Markdown("Filter default mati agar jalur cepat tidak menghabiskan waktu pada filter CPU.")
+        with gr.Row():
+            profile_name = gr.Textbox(label="Nama profil untuk disimpan", placeholder="contoh: anime-fast")
+            save_profile_button = gr.Button("Simpan profil")
+        save_profile_status = gr.Textbox(label="Status profil", interactive=False)
+
+        gr.Markdown("## Proses")
+        with gr.Row():
+            start_button = gr.Button("Mulai enhancement", variant="primary")
+            stop_button = gr.Button("Stop", variant="stop")
+        status = gr.Textbox(label="Status job", value="Siap.", interactive=False)
+        with gr.Row():
+            progress = gr.Number(label="Progres (%)", value=0, precision=1, interactive=False)
+            eta = gr.Textbox(label="Estimasi sisa (ETA)", value="—", interactive=False)
+        logs = gr.Textbox(label="Log worker (live)", lines=18, max_lines=30, interactive=False)
+        output = gr.Video(label="Hasil enhancement", interactive=False)
+
+        refresh_videos.click(refresh_video_choices, outputs=video)
+        refresh_profile_button = gr.Button(visible=False)
+        refresh_profile_button.click(refresh_profile_choices, outputs=profile)
+        preview_button.click(preview_video, inputs=video, outputs=[preview, preview_status])
+        preset.change(
+            apply_preset,
+            inputs=preset,
+            outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                     denoise, sharpen, detail, line_art, codec, profile_notice],
+        )
+        save_profile_button.click(
+            save_profile,
+            inputs=[profile_name, preset, width, height, fps, enable_upscale,
+                    enable_interpolation, denoise, sharpen, detail, line_art,
+                    codec, crf, tile, fp16, preserve_aspect],
+            outputs=[save_profile_status, profile],
+        )
+        start_button.click(
+            run_job,
+            inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                    enable_interpolation, denoise, sharpen, detail, line_art,
+                    codec, crf, tile, fp16, preserve_aspect],
+            outputs=[status, progress, eta, logs, output],
+            concurrency_limit=1,
+            concurrency_id="enhancement-job",
+        )
+        stop_button.click(request_stop, outputs=status, concurrency_limit=4, concurrency_id="job-control")
+
+    return demo
+
+
+def main():
+    username = "anime-" + secrets.token_hex(3)
+    password = secrets.token_urlsafe(12)
+    log(f"Login Gradio: username={username} password={password}")
+    log("Akses hanya melalui link share Gradio; jangan bagikan kredensial ke orang lain.")
+    demo = make_app()
+    result = demo.queue(default_concurrency_limit=4, max_size=8).launch(
+        server_name="0.0.0.0",
+        server_port=7860,
+        share=True,
+        auth=(username, password),
+        show_error=True,
+        prevent_thread_lock=True,
+    )
+    share_url = result[2] if isinstance(result, tuple) and len(result) > 2 else None
+    if share_url:
+        log(f"LINK GRADIO: {share_url}")
+    else:
+        log("PERINGATAN: Gradio tidak mengembalikan share URL; periksa log server di atas.")
+    log("Aplikasi aktif. Biarkan sesi Colab dan terminal Termux tetap berjalan.")
+    threading.Event().wait()
+
+
+if __name__ == "__main__":
+    main()
