@@ -546,7 +546,7 @@ def queue_rows():
     rows = job_store.list_jobs(100)
     return [
         [row["job_id"], row["source"], row["status"], round(float(row["progress"] or 0), 1),
-         row["eta"], row["position"] if row["status"] == "queued" else "—"]
+         row["eta"], row["position"] if row["status"] == "queued" else None]
         for row in rows
     ]
 
