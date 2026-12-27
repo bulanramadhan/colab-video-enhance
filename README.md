@@ -5,7 +5,7 @@ Configurable anime-video enhancement pipeline controlled from Termux and execute
 ## Architecture
 
 - **Termux controller**: `anime_enhance.sh` has no interactive menu. It checks/creates a T4 session, mounts Drive, clones/updates only `gradio-ui`, and launches Gradio as a detached Colab process. A local session marker prevents silently creating a second runtime if the CLI loses its session reference.
-- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. It provides Drive source selection, Fast/Balanced/Good presets, advanced controls, profile load/save, five-second preview, a persistent SQLite job queue, queue ordering/pause/retry/removal, Stop, progress, ETA, and live logs.
+- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. The interface is organized into separate tabs (Beranda & Upload, Enhancement, Antrean, Profil), supports direct multi-video upload from a device into the persistent Drive `source` folder, Drive source selection, quality presets, advanced controls, profile load/save, five-second preview, a persistent SQLite queue, queue ordering/pause/retry/removal, Stop, progress, ETA, and live logs.
 - **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast, direct-encode, FFmpeg minterpolate, and RIFE jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files.
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
 - **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Pipe-based jobs avoid temporary PNG frame sequences; RIFE uses a temporary NVENC MP4 intermediate under `/content`.
@@ -51,9 +51,9 @@ Implementation and automated preflight tests are committed. The first full Colab
 
 1. Install the `colab` CLI used by your existing workflow and Python 3.
 2. Copy `.env.example` to `.env`. Fill `GITHUB_TOKEN` only if the repository is private.
-3. Put source videos in `My Drive/colab-projects/video-enhance/source`. The controller creates the workspace folders automatically.
+3. Source videos can be copied into `My Drive/colab-projects/video-enhance/source` manually, or uploaded directly from the **Beranda & Upload** page. The upload control accepts multiple MP4, MKV, AVI, MOV, WEBM, and M4V files; uploads are copied into Drive so they remain available after a Colab runtime reset. The controller creates the workspace folders automatically.
 4. Run `bash anime_enhance.sh`. The controller automatically checks/creates the separate `anime-enhance-gradio` T4 session, mounts Drive, and launches Gradio without stopping an existing `anime-enhance` session.
-5. Open the printed share link and sign in with the random username/password printed in the Termux log. Choose a video from `source`, configure the job in the web UI, and press **Mulai enhancement** to add it to the queue. Multiple videos can be queued; use the queue panel to reorder, pause/resume, remove pending jobs, or retry failed/interrupted jobs. Output and logs are saved under the Drive workspace.
+5. Open the printed share link and sign in with the random username/password printed in the Termux log. Upload one or more videos on **Beranda & Upload** (or choose existing videos in `source`), configure the job on **Enhancement**, and press **Tambahkan ke antrean**. Multiple videos can be queued; use the queue panel to reorder, pause/resume, remove pending jobs, or retry failed/interrupted jobs. Output and logs are saved under the Drive workspace.
 
 For a private repository, use a fine-grained token restricted to this repository with **Contents: Read-only**. Keep `.env` private.
 
