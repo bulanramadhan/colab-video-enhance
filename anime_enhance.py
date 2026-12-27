@@ -164,8 +164,10 @@ def ensure_rife_backend(cfg):
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(model_dir)
         archive.unlink(missing_ok=True)
-    if not list(model_dir.rglob("*.pkl")):
+    checkpoints = list(model_dir.rglob("*.pkl"))
+    if not checkpoints:
         raise RuntimeError(f"Checkpoint RIFE tidak ditemukan di {model_dir}; ekstraksi model gagal.")
+    model_dir = checkpoints[0].parent
     runtime["rife_repo_dir"] = str(repo_dir)
     runtime["rife_model_dir"] = str(model_dir)
     LOG.info("RIFE source: %s | model cache: %s", repo_dir, model_dir)
@@ -394,11 +396,24 @@ def process_video(source, cfg):
             runtime = cfg.get("runtime", {})
             rife_repo = Path(runtime.get("rife_repo_dir", "/content/ECCV2022-RIFE"))
             rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
-            rife_cmd = [sys.executable, str(rife_repo / "inference_video.py"), "--video", str(intermediate),
-                        "--output", str(interpolated), "--fps", str(int(round(target_fps))),
-                        "--model", str(rife_model)]
-            if bool(cfg["upscale"].get("half_precision", True)):
-                rife_cmd.append("--fp16")
+            runner = work / "rife_runner.py"
+            runner.write_text(
+                "import runpy, sys, numpy as np\\n"
+                "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\\n"
+                "    if not hasattr(np, n): setattr(np, n, v)\\n"
+                "sys.argv = [sys.argv[1]] + sys.argv[2:]\\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\\n",
+                encoding="utf-8"
+            )
+            rife_cmd = [sys.executable, str(runner), str(rife_repo / "inference_video.py"),
+                        "--video", str(intermediate), "--output", str(interpolated),
+                        "--fps", str(int(round(target_fps))), "--model", str(rife_model)]
+            try:
+                import torch
+                if bool(cfg["upscale"].get("half_precision", True)) and torch.cuda.is_available():
+                    rife_cmd.append("--fp16")
+            except Exception:
+                pass
             run(rife_cmd, "Interpolasi neural RIFE")
             mux = ["ffmpeg", "-hide_banner", overwrite_flag, "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?"]
