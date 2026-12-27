@@ -5,14 +5,14 @@ Configurable anime-video enhancement pipeline controlled from Termux and execute
 ## Architecture
 
 - **Termux controller**: `anime_enhance.sh` has no interactive menu. It checks/creates a T4 session, mounts Drive, clones/updates only `gradio-ui`, and launches Gradio as a detached Colab process. A local session marker prevents silently creating a second runtime if the CLI loses its session reference.
-- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. It provides Drive source selection, Fast/Balanced/Good presets, advanced controls, profile load/save, five-second preview, one-at-a-time jobs, Stop, progress, ETA, and live logs.
+- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. It provides Drive source selection, Fast/Balanced/Good presets, advanced controls, profile load/save, five-second preview, a persistent SQLite job queue, queue ordering/pause/retry/removal, Stop, progress, ETA, and live logs.
 - **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast, direct-encode, FFmpeg minterpolate, and RIFE jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files.
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
 - **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Pipe-based jobs avoid temporary PNG frame sequences; RIFE uses a temporary NVENC MP4 intermediate under `/content`.
 
 ## Browser refresh recovery
 
-Gradio job state is atomically persisted in Google Drive at `log-gradio-ui/gradio-job-state.json`. The Gradio server is launched as a detached Colab process, so losing the Termux `colab exec` connection does not directly own or terminate the server. The enhancement subprocess is owned by a background server thread rather than the browser's streaming connection, so refreshing the page does not stop the worker or block its output pipe. Server output, PID, job state, and logs are stored in the Gradio log folder on Drive.
+The current UI snapshot remains atomically persisted in `log-gradio-ui/gradio-job-state.json`. The authoritative queue database is SQLite at `/content/anime-enhance-state/jobs.sqlite3` on local Colab storage; SQLite's online backup API writes a consistent backup to `log-gradio-ui/jobs.sqlite3` on Google Drive. The live SQLite database is deliberately not opened directly from Drive. The Gradio server is launched as a detached Colab process, so losing the Termux `colab exec` connection does not directly own or terminate the server. The enhancement subprocess is owned by a background server thread rather than the browser's streaming connection, so refreshing the page does not stop the worker or block its output pipe. Server output, PID, job state, and logs are stored in the Gradio log folder on Drive.
 
 When the page is opened again, the latest status, percentage, ETA, recent logs, and completed output are restored. A lightweight timer refreshes the view every three seconds. Refreshing the page does not submit a second enhancement job; Stop continues to control the active worker while the Colab runtime remains alive.
 
@@ -21,7 +21,7 @@ If the Termux CLI reports the remembered session as missing, the controller refu
 rm -f "$HOME/.cache/colab-video-enhance/anime-enhance-gradio.created"
 ``
 
-**Important recovery boundary:** this protects the Gradio server from a lost Termux command connection and restores UI state after browser refresh. It does not keep a worker alive after Colab itself stops/resets. The current FFmpeg raw-frame pipe is a single non-checkpointed processing pass; automatic resume from the last completed frame is not implemented. On server/runtime restart, an active saved job is marked interrupted rather than falsely shown as running. A partial output may exist, but must be validated before reuse.
+**Important recovery boundary:** this protects the Gradio server from a lost Termux command connection and restores UI state after browser refresh. It does not keep a worker alive after Colab itself stops/resets. Queued jobs remain in SQLite and are picked up after the server restarts. A job that was actively processing when the runtime stopped is marked `interrupted`; Retry starts that video again from the beginning. The current FFmpeg raw-frame pipe is a single non-checkpointed processing pass; segment-level resume from the last completed segment/frame is not implemented. A partial output may exist, but must be validated before reuse.
 
 ## Feature status
 
@@ -29,7 +29,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 
 | Feature | Implementation | Runtime status |
 |---|---|---|
-| Termux controller, Colab session lifecycle and Drive mount check | Implemented | Needs first end-to-end run |
+| Termux controller, Colab session lifecycle and Drive mount check | Implemented | Needs first end-to-end run |\n| SQLite job database with Drive online backups | Implemented; local DB is authoritative, Drive stores consistent backups | Needs Colab runtime verification |\n| Persistent job queue | Implemented; FIFO, reorder, pause-after-current, resume, remove queued item, retry failed/interrupted item | Needs UI/runtime verification |
 | Private GitHub clone and fast-forward update | Implemented; token is not put in remote URL or Git config | Needs private-repo verification |
 | Custom JSON config and named Drive profiles | Implemented; profile values override base config while job paths remain protected | Needs run verification |
 | 1080p target and aspect-ratio preservation without crop | Implemented; letterbox/pillarbox when aspect ratios differ | Needs visual audit |
@@ -52,7 +52,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 2. Copy `.env.example` to `.env`. Fill `GITHUB_TOKEN` only if the repository is private.
 3. Put source videos in `My Drive/colab-projects/video-enhance/source`. The controller creates the workspace folders automatically.
 4. Run `bash anime_enhance.sh`. The controller automatically checks/creates the separate `anime-enhance-gradio` T4 session, mounts Drive, and launches Gradio without stopping an existing `anime-enhance` session.
-5. Open the printed share link and sign in with the random username/password printed in the Termux log. Choose the video from `source`, configure the job in the web UI, and start it. Output and logs are saved under the Drive workspace.
+5. Open the printed share link and sign in with the random username/password printed in the Termux log. Choose a video from `source`, configure the job in the web UI, and press **Mulai enhancement** to add it to the queue. Multiple videos can be queued; use the queue panel to reorder, pause/resume, remove pending jobs, or retry failed/interrupted jobs. Output and logs are saved under the Drive workspace.
 
 For a private repository, use a fine-grained token restricted to this repository with **Contents: Read-only**. Keep `.env` private.
 
