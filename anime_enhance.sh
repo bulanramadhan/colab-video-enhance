@@ -34,13 +34,12 @@ if ! timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
         cat "$STATUS_FILE"
         SESSION_MARKER="$HOME/.cache/colab-video-enhance/anime-enhance-gradio.created"
         if [[ -f "$SESSION_MARKER" ]]; then
-            echo "[ERROR] Sesi pernah dibuat tetapi sekarang tidak terdaftar di CLI lokal."
-            echo "[SAFEGUARD] Tidak membuat runtime baru otomatis karena runtime lama mungkin masih hidup."
-            echo "[ACTION] Periksa daftar runtime di Google Colab. Hanya jika runtime lama benar-benar sudah dihentikan:"
-            echo "         rm -f '$SESSION_MARKER'"
-            exit 1
+            echo "[WARN] Penanda sesi lama ditemukan, tetapi sesi tidak terdaftar di CLI."
+            echo "[INFO] Menghapus penanda lama secara otomatis agar bootstrap dapat dilanjutkan..."
+            rm -f "$SESSION_MARKER"
+            echo "[OK] Penanda sesi lama dibersihkan."
         fi
-        echo "[INFO] Membuat sesi Colab GPU T4 pertama kali..."
+        echo "[INFO] Membuat sesi Colab GPU T4..."
         colab new -s "$SESSION_NAME" --gpu T4
         mkdir -p "$(dirname "$SESSION_MARKER")"
         : > "$SESSION_MARKER"
