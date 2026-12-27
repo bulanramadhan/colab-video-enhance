@@ -20,6 +20,7 @@ _DB_LOCK = threading.RLock()
 _DB_PATH = Path(os.environ.get("ANIME_ENHANCE_DB_PATH", "/content/anime-enhance-state/jobs.sqlite3"))
 _BACKUP_PATH = Path(os.environ.get("ANIME_ENHANCE_DB_BACKUP", "/content/drive/MyDrive/colab-projects/video-enhance/log-gradio-ui/jobs.sqlite3"))
 _TERMINAL = {"completed", "failed", "cancelled"}
+_LAST_BACKUP = 0.0
 
 
 def _connect() -> sqlite3.Connection:
@@ -33,15 +34,23 @@ def _connect() -> sqlite3.Connection:
     return connection
 
 
-def _backup(connection: sqlite3.Connection) -> None:
+def _backup(connection: sqlite3.Connection, force: bool = False) -> None:
+    global _LAST_BACKUP
+    now = time.monotonic()
+    if not force and now - _LAST_BACKUP < 15:
+        return
     try:
         _BACKUP_PATH.parent.mkdir(parents=True, exist_ok=True)
         temporary = _BACKUP_PATH.with_name(_BACKUP_PATH.name + ".tmp")
         temporary.unlink(missing_ok=True)
-        with sqlite3.connect(str(temporary), timeout=30) as target:
+        target = sqlite3.connect(str(temporary), timeout=30)
+        try:
             connection.backup(target)
             target.execute("PRAGMA journal_mode=DELETE")
+        finally:
+            target.close()
         os.replace(temporary, _BACKUP_PATH)
+        _LAST_BACKUP = now
     except (OSError, sqlite3.Error) as exc:
         # Local SQLite remains authoritative for this runtime. The next
         # successful mutation retries the Drive backup.
@@ -100,7 +109,7 @@ def initialize() -> None:
                     "INSERT INTO events(job_id, level, message, created_at) VALUES(?, 'WARNING', ?, ?)",
                     (row["job_id"], "Runtime berhenti saat job berjalan; job ditandai interrupted.", now),
                 )
-            _backup(db)
+            _backup(db, force=True)
 
 
 def _event(db: sqlite3.Connection, job_id: str | None, message: str, level: str = "INFO") -> None:
@@ -122,7 +131,7 @@ def enqueue(source: str, args: tuple[Any, ...]) -> str:
             (job_id, source, encoded, position, now, now),
         )
         _event(db, job_id, f"Ditambahkan ke antrean: {source}")
-        _backup(db)
+        _backup(db, force=True)
     return job_id
 
 
@@ -155,7 +164,7 @@ def claim_next() -> dict[str, Any] | None:
         _event(db, row["job_id"], "Worker mulai memproses job.")
         claimed = db.execute("SELECT * FROM jobs WHERE job_id=?", (row["job_id"],)).fetchone()
         db.commit()
-        _backup(db)
+        _backup(db, force=True)
         return dict(claimed)
 
 
@@ -164,11 +173,12 @@ def update_job(job_id: str, **fields: Any) -> None:
     values = {key: value for key, value in fields.items() if key in allowed}
     if not values:
         return
+    important_change = bool(set(values) & {"status", "output", "error", "completed_at"})
     values["updated_at"] = time.time()
     assignments = ", ".join(f"{key}=?" for key in values)
     with _DB_LOCK, _connect() as db:
         db.execute(f"UPDATE jobs SET {assignments} WHERE job_id=?", (*values.values(), job_id))
-        _backup(db)
+        _backup(db, force=important_change)
 
 
 def remove_queued(job_id: str) -> bool:
@@ -181,7 +191,7 @@ def remove_queued(job_id: str) -> bool:
         db.execute("DELETE FROM jobs WHERE job_id=?", (job_id,))
         _event(db, None, f"Job antrean {job_id} dihapus.")
         db.commit()
-        _backup(db)
+        _backup(db, force=True)
         return True
 
 
@@ -207,7 +217,7 @@ def reorder(job_id: str, direction: int) -> bool:
         for position, item_id in enumerate(ids, 1):
             db.execute("UPDATE jobs SET position=?, updated_at=? WHERE job_id=?", (position, now, item_id))
         db.commit()
-        _backup(db)
+        _backup(db, force=True)
         return True
 
 
@@ -231,7 +241,7 @@ def retry(job_id: str) -> bool:
         )
         _event(db, job_id, "Job dimasukkan kembali ke antrean.")
         db.commit()
-        _backup(db)
+        _backup(db, force=True)
         return True
 
 
@@ -257,7 +267,7 @@ def migrate_legacy_state(state: dict[str, Any]) -> None:
         )
         _event(db, job_id, "Riwayat status JSON lama diimpor ke SQLite.")
         db.execute("INSERT INTO metadata(key, value) VALUES('legacy_state_imported', '1')")
-        _backup(db)
+        _backup(db, force=True)
 
 
 def set_queue_paused(paused: bool) -> None:
@@ -269,7 +279,7 @@ def set_queue_paused(paused: bool) -> None:
             (value,),
         )
         _event(db, None, "Antrean dijeda." if paused else "Antrean dilanjutkan.")
-        _backup(db)
+        _backup(db, force=True)
 
 
 def is_queue_paused() -> bool:
