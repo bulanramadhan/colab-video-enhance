@@ -22,10 +22,10 @@ import gradio as gr
 REPO_DIR = Path(__file__).resolve().parent
 DRIVE_ROOT = Path("/content/drive/MyDrive/colab-projects/video-enhance")
 SOURCE_DIR = DRIVE_ROOT / "source"
-OUTPUT_DIR = DRIVE_ROOT / "output"
+OUTPUT_DIR = Path(os.environ.get("ANIME_ENHANCE_OUTPUT_DIR", str(DRIVE_ROOT / "output")))
 PROFILE_DIR = DRIVE_ROOT / "profiles"
 MODEL_DIR = DRIVE_ROOT / "models"
-LOG_DIR = DRIVE_ROOT / "log"
+LOG_DIR = Path(os.environ.get("ANIME_ENHANCE_LOG_DIR", str(DRIVE_ROOT / "log")))
 WORKER = REPO_DIR / "anime_enhance.py"
 DEFAULT_CONFIG = REPO_DIR / "config" / "default.json"
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"}
