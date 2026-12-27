@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import unittest
 from pathlib import Path
@@ -25,6 +26,28 @@ class WorkerUnitTests(unittest.TestCase):
         )
         self.assertEqual(merged["upscale"], {"scale": 4, "tile": 128})
         self.assertEqual(merged["output"]["crf"], 18)
+
+    def test_source_meeting_target_skips_super_resolution(self):
+        source = {"width": 1430, "height": 720}
+        self.assertTrue(worker.source_meets_target(
+            source, {"width": 1280, "height": 720, "preserve_aspect_ratio": True}
+        ))
+        self.assertTrue(worker.source_meets_target(
+            {"width": 1920, "height": 1080},
+            {"width": 1280, "height": 720, "preserve_aspect_ratio": True},
+        ))
+        self.assertFalse(worker.source_meets_target(
+            source, {"width": 1920, "height": 1080, "preserve_aspect_ratio": True}
+        ))
+
+    def test_raw_bgr_pipe_reads_complete_frame(self):
+        frame = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
+        decoded = worker.read_raw_bgr_frame(io.BytesIO(frame.tobytes()), 3, 2)
+        self.assertTrue(np.array_equal(frame, decoded))
+
+    def test_raw_bgr_pipe_rejects_truncated_frame(self):
+        with self.assertRaises(RuntimeError):
+            worker.read_raw_bgr_frame(io.BytesIO(b"short"), 3, 2)
 
     def test_fit_frame_preserves_aspect_without_crop(self):
         frame = np.zeros((720, 1280, 3), dtype=np.uint8)
