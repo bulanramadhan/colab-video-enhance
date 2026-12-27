@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+*.log
+logs/*
+!logs/.gitkeep
+models/*
+!models/.gitkeep
+profiles/custom/*
+!profiles/custom/.gitkeep
+output/
+temp/
+*.mp4
+*.mkv
+*.webm
