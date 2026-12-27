@@ -104,3 +104,11 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 ## Licensing
 
 The pipeline uses third-party model weights and tools. Review each upstream project's license and model terms before redistribution. Do not commit model weights, downloaded executables, generated videos, or private credentials to this repository.
+
+
+### Parallel legacy and Gradio sessions
+
+- The Gradio controller uses the dedicated Colab session name `anime-enhance-gradio`; it does not stop or reuse the existing `anime-enhance` session.
+- Its Colab checkout is isolated at `/content/colab-video-enhance-gradio`.
+- Both sessions read the shared Drive `source`, `models`, and `profiles` folders. Gradio writes separately to `output-gradio-ui` and `log-gradio-ui`, preventing output/log filename collisions with the legacy process.
+- Run the legacy controller and Gradio controller in separate Termux shells if both need to remain attached in the foreground.
