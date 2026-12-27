@@ -599,7 +599,7 @@ def process_video(source, cfg):
             else:
                 LOG.info("FPS output dipertahankan: %.3f", fps)
             cmd += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
-            cmd += audio_args + subtitle_args + ["-shortest"] + faststart_args + [str(output)]
+            cmd += audio_args + subtitle_args + ["-shortest"] + faststart_args + [str(partial_output)]
             run(cmd, "Menyusun video dan mempertahankan audio")
         if not partial_output.is_file() or partial_output.stat().st_size < 1024:
             raise RuntimeError("File output sementara tidak terbentuk atau ukurannya tidak valid.")
