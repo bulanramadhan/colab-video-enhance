@@ -45,11 +45,11 @@ DRIVE_LOG_DIR="${DRIVE_LOG_DIR:-$DRIVE_BASE/log}"
 DRIVE_PROFILE_DIR="${DRIVE_PROFILE_DIR:-$DRIVE_BASE/profiles}"
 DRIVE_MODEL_DIR="${DRIVE_MODEL_DIR:-$DRIVE_BASE/models}"
 # Migrate values copied from the previous .env.example defaults, but preserve custom paths.
-[[ "$DRIVE_SOURCE" == "$LEGACY_FOLDER" ]] && DRIVE_SOURCE="$DRIVE_BASE/source"
-[[ "$DRIVE_OUTPUT" == "$LEGACY_FOLDER/Enhanced" ]] && DRIVE_OUTPUT="$DRIVE_BASE/output"
-[[ "$DRIVE_LOG_DIR" == "$LEGACY_FOLDER/EnhancerLogs" ]] && DRIVE_LOG_DIR="$DRIVE_BASE/log"
-[[ "$DRIVE_PROFILE_DIR" == "$LEGACY_FOLDER/EnhancerProfiles" ]] && DRIVE_PROFILE_DIR="$DRIVE_BASE/profiles"
-[[ "$DRIVE_MODEL_DIR" == "$LEGACY_FOLDER/EnhancerModels" ]] && DRIVE_MODEL_DIR="$DRIVE_BASE/models"
+if [[ "$DRIVE_SOURCE" == "$LEGACY_FOLDER" ]]; then DRIVE_SOURCE="$DRIVE_BASE/source"; fi
+if [[ "$DRIVE_OUTPUT" == "$LEGACY_FOLDER/Enhanced" ]]; then DRIVE_OUTPUT="$DRIVE_BASE/output"; fi
+if [[ "$DRIVE_LOG_DIR" == "$LEGACY_FOLDER/EnhancerLogs" ]]; then DRIVE_LOG_DIR="$DRIVE_BASE/log"; fi
+if [[ "$DRIVE_PROFILE_DIR" == "$LEGACY_FOLDER/EnhancerProfiles" ]]; then DRIVE_PROFILE_DIR="$DRIVE_BASE/profiles"; fi
+if [[ "$DRIVE_MODEL_DIR" == "$LEGACY_FOLDER/EnhancerModels" ]]; then DRIVE_MODEL_DIR="$DRIVE_BASE/models"; fi
 DEFAULT_CONFIG="${DEFAULT_CONFIG:-config/default.json}"
 
 echo "============================================================"
