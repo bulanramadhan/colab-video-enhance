@@ -55,6 +55,27 @@ def load_config(args):
     return config
 
 
+def validate_config(cfg):
+    for section in ("input", "output", "target", "upscale", "image", "temporal", "processing"):
+        if not isinstance(cfg.get(section), dict):
+            raise ValueError(f"Bagian konfigurasi '{section}' harus berupa object JSON.")
+    target = cfg["target"]
+    if int(target.get("width", 0)) < 2 or int(target.get("height", 0)) < 2:
+        raise ValueError("Target width dan height harus lebih besar dari 1.")
+    if float(cfg["temporal"].get("target_fps", target.get("fps", 24))) <= 0:
+        raise ValueError("Target FPS harus lebih besar dari 0.")
+    if not 0 <= int(cfg["output"].get("crf", 18)) <= 51:
+        raise ValueError("CRF harus berada pada rentang 0-51.")
+    if int(cfg["upscale"].get("scale", 4)) <= 0:
+        raise ValueError("Upscale scale harus lebih besar dari 0.")
+    for key in ("denoise_strength", "deblur_strength", "sharpen_strength", "detail_recovery", "line_art_strength"):
+        value = float(cfg["image"].get(key, 0))
+        if not 0 <= value <= 1:
+            raise ValueError(f"image.{key} harus berada pada rentang 0-1.")
+    if target.get("crop", False):
+        raise ValueError("Crop tidak diizinkan; gunakan preserve_aspect_ratio untuk mempertahankan seluruh frame.")
+
+
 def run(cmd, label):
     LOG.info("%s", label)
     proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -298,6 +319,7 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args)
+    validate_config(cfg)
     log_dir = cfg.get("runtime", {}).get("log_dir")
     if log_dir:
         Path(log_dir).mkdir(parents=True, exist_ok=True)
