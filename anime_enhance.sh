@@ -100,8 +100,12 @@ if os.path.isdir(os.path.join(dest, ".git")):
     dirty = subprocess.check_output(["git", "-C", dest, "status", "--porcelain"], text=True).strip()
     if dirty:
         raise RuntimeError("Working tree Colab tidak bersih; source tidak akan ditimpa.")
-    git(["-C", dest, "fetch", "--prune", "origin", branch])
-    git(["-C", dest, "checkout", "-B", branch, "--track", "origin/" + branch])
+    # A --single-branch clone may have only refs/remotes/origin/main.
+    # Fetch an explicit refspec so origin/gradio-ui is created locally.
+    git(["-C", dest, "fetch", "--prune", "origin",
+         "+refs/heads/" + branch + ":refs/remotes/origin/" + branch])
+    git(["-C", dest, "checkout", "-B", branch, "origin/" + branch])
+    git(["-C", dest, "branch", "--set-upstream-to=origin/" + branch, branch])
     git(["-C", dest, "reset", "--hard", "origin/" + branch])
 else:
     if os.path.exists(dest) and os.listdir(dest):
