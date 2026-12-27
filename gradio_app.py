@@ -977,7 +977,7 @@ def make_app():
                 preset.change(
                     apply_preset_for_video,
                     inputs=[preset, video],
-                    outputs=[width, height, fps, enable_upscale, model_choice, enable_interpolation,
+                    outputs=[width, height, fps, enable_upscale, enable_interpolation,
                              denoise, sharpen, detail, line_art, temporal_denoise,
                              temporal_consistency, codec, profile_notice],
                 )
