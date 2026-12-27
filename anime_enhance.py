@@ -491,9 +491,10 @@ class AnimeVideoV3Backend:
             if len(frames) > 1 and "out of memory" in str(exc).lower():
                 self.torch.cuda.empty_cache()
                 midpoint = max(1, len(frames) // 2)
+                self.batch_size = min(self.batch_size, midpoint)
                 LOG.warning(
-                    "CUDA OOM pada batch %d; menurunkan batch secara adaptif menjadi %d + %d.",
-                    len(frames), midpoint, len(frames) - midpoint,
+                    "CUDA OOM pada batch %d; batch berikutnya diturunkan menjadi %d.",
+                    len(frames), self.batch_size,
                 )
                 return self.enhance_batch(frames[:midpoint]) + self.enhance_batch(frames[midpoint:])
             raise
