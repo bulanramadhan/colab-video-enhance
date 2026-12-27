@@ -1141,6 +1141,11 @@ def process_video(source, cfg):
         )
         backend = None
     else:
+        if (
+            upscale_settings.get("enabled", True)
+            and upscale_backend_name == "realesrgan"
+        ):
+            ensure_python_dependencies()
         backend = make_backend(cfg)
     backend_init_seconds = time.perf_counter() - backend_started
     LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
@@ -1386,8 +1391,6 @@ def main():
     if not os.path.ismount("/content/drive"):
         raise RuntimeError("Google Drive belum ter-mount.")
     require_tools()
-    if cfg["upscale"].get("enabled", True) and str(cfg["upscale"].get("backend", "realesrgan")).lower() == "realesrgan":
-        ensure_python_dependencies()
     if cfg["temporal"].get("interpolation_enabled") and str(cfg["temporal"].get("interpolation_backend", "")).lower() == "rife":
         ensure_rife_backend(cfg)
     runtime = cfg.get("runtime", {})
