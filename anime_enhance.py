@@ -51,7 +51,18 @@ def load_config(args):
         with open(profile, encoding="utf-8") as f:
             config = deep_merge(config, json.load(f))
     if args.config_json:
-        config = deep_merge(config, json.loads(args.config_json))
+        runtime = json.loads(args.config_json)
+        profile_name = runtime.get("runtime", {}).get("profile")
+        if profile_name:
+            profile_path = Path(profile_name).expanduser()
+            if not profile_path.is_file():
+                profile_root = Path(runtime.get("runtime", {}).get("profile_dir", ""))
+                profile_path = profile_root / (profile_name if str(profile_name).endswith(".json") else profile_name + ".json")
+            if not profile_path.is_file():
+                raise FileNotFoundError(f"Profil tidak ditemukan: {profile_path}")
+            with open(profile_path, encoding="utf-8") as f:
+                config = deep_merge(config, json.load(f))
+        config = deep_merge(config, runtime)
     return config
 
 
@@ -74,6 +85,12 @@ def validate_config(cfg):
             raise ValueError(f"image.{key} harus berada pada rentang 0-1.")
     if target.get("crop", False):
         raise ValueError("Crop tidak diizinkan; gunakan preserve_aspect_ratio untuk mempertahankan seluruh frame.")
+    if cfg["output"].get("container", "mp4").lower() not in ("mp4", "mkv", "mov"):
+        raise ValueError("Container output yang didukung: mp4, mkv, mov.")
+    if cfg["output"].get("audio_mode", "copy") not in ("copy", "encode"):
+        raise ValueError("output.audio_mode harus 'copy' atau 'encode'.")
+    if cfg["processing"].get("device", "auto") not in ("auto", "cuda", "cpu"):
+        raise ValueError("processing.device harus auto, cuda, atau cpu.")
 
 
 def run(cmd, label):
@@ -83,6 +100,47 @@ def run(cmd, label):
         tail = "\n".join(proc.stdout.splitlines()[-35:])
         raise RuntimeError(f"{label} gagal (exit {proc.returncode}).\n{tail}")
     return proc.stdout
+
+
+def ensure_python_dependencies():
+    """Install only missing inference packages; never replace Colab's Torch stack."""
+    try:
+        import torch  # noqa: F401
+        import torchvision  # noqa: F401
+    except Exception as exc:
+        raise RuntimeError(
+            "PyTorch/torchvision dari runtime Colab tidak siap. Aktifkan runtime standar "
+            "Colab; worker sengaja tidak mengganti versi Torch secara otomatis."
+        ) from exc
+    try:
+        import realesrgan  # noqa: F401
+        import basicsr  # noqa: F401
+        return
+    except Exception:
+        pass
+    LOG.info("Memasang paket inference Real-ESRGAN tanpa mengubah Torch/torchvision...")
+    subprocess.run([
+        sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
+        "basicsr==1.4.2", "realesrgan==0.3.0"
+    ], check=True)
+    # BasicSR 1.4.2 imports a torchvision module removed by newer torchvision.
+    try:
+        import torchvision.transforms.functional_tensor  # noqa: F401
+    except ImportError:
+        import types
+        import torchvision.transforms as transforms
+        legacy = types.ModuleType("torchvision.transforms.functional_tensor")
+        from torchvision.transforms import functional as functional
+        legacy.rgb_to_grayscale = functional.rgb_to_grayscale
+        sys.modules["torchvision.transforms.functional_tensor"] = legacy
+    try:
+        import basicsr  # noqa: F401
+        import realesrgan  # noqa: F401
+    except Exception as exc:
+        raise RuntimeError(
+            "Instalasi Real-ESRGAN gagal kompatibilitas. Torch/torchvision tidak diubah; "
+            "periksa log pip dan versi runtime Colab."
+        ) from exc
 
 
 def require_tools():
@@ -148,12 +206,19 @@ class RealESRGANBackend:
             raise ValueError(f"Model belum didukung adapter ini: {model_name}")
         self.scale = int(settings.get("scale", 4))
         model = RRDBNet(num_in_ch=3, num_out_ch=3, num_feat=64, num_block=6, num_grow_ch=32, scale=4)
-        weight_dir = Path("/content/AnimeEnhancerModels")
+        cache_root = os.environ.get("ANIME_ENHANCER_MODEL_DIR", "/content/AnimeEnhancerModels")
+        weight_dir = Path(cache_root).expanduser()
         weight_dir.mkdir(parents=True, exist_ok=True)
         weight = weight_dir / (model_name + ".pth")
-        if not weight.exists():
+        if not weight.exists() or weight.stat().st_size < 1_000_000:
             url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/RealESRGAN_x4plus_anime_6B.pth"
-            run(["wget", "-q", "--show-progress", "-O", str(weight), url], "Mengunduh bobot Real-ESRGAN anime")
+            temporary = weight.with_suffix(".pth.part")
+            temporary.unlink(missing_ok=True)
+            run(["wget", "-q", "--show-progress", "-O", str(temporary), url], "Mengunduh bobot Real-ESRGAN anime")
+            if not temporary.exists() or temporary.stat().st_size < 1_000_000:
+                temporary.unlink(missing_ok=True)
+                raise RuntimeError("File bobot Real-ESRGAN tidak lengkap; unduhan dibatalkan.")
+            temporary.replace(weight)
         if not torch.cuda.is_available() and device != "cpu":
             raise RuntimeError("CUDA tidak tersedia. Pilih processing.device=cpu secara eksplisit atau aktifkan GPU Colab.")
         self.engine = RealESRGANer(
@@ -336,6 +401,13 @@ def main():
     if not os.path.ismount("/content/drive"):
         raise RuntimeError("Google Drive belum ter-mount.")
     require_tools()
+    if cfg["upscale"].get("enabled", True) and str(cfg["upscale"].get("backend", "realesrgan")).lower() == "realesrgan":
+        ensure_python_dependencies()
+    runtime = cfg.get("runtime", {})
+    model_dir = runtime.get("model_dir")
+    if model_dir:
+        os.environ["ANIME_ENHANCER_MODEL_DIR"] = str(model_dir)
+        Path(model_dir).mkdir(parents=True, exist_ok=True)
     gpu_report()
     if source.is_file():
         videos = [source]
