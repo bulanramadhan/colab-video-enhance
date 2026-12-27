@@ -197,7 +197,7 @@ def show_access_info(wait_seconds=90):
                 if clean not in shown:
                     print("[GRADIO] " + clean, flush=True)
                     shown.add(clean)
-        if any(re.search(r"https://[a-zA-Z0-9.-]+\\.gradio\\.live", line) for line in lines):
+        if any(re.search(r"https://[a-zA-Z0-9.-]+\.gradio\.live", line) for line in lines):
             return True
         time.sleep(2)
     print("[WARN] Link publik belum ditemukan di log. Cuplikan log terbaru:", flush=True)
