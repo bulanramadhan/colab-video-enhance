@@ -35,19 +35,20 @@
   "upscale": {
     "enabled": true,
     "backend": "realesrgan",
-    "model": "RealESRGAN_x4plus_anime_6B",
-    "scale": 4,
+    "model": "realesr-animevideov3",
+    "scale": 2,
     "tile": 256,
     "tile_pad": 10,
     "pre_pad": 0,
-    "half_precision": true
+    "half_precision": true,
+    "batch_size": 2
   },
   "image": {
-    "denoise_strength": 0.3,
-    "deblur_strength": 0.25,
-    "sharpen_strength": 0.4,
-    "detail_recovery": 0.55,
-    "line_art_strength": 0.35,
+    "denoise_strength": 0,
+    "deblur_strength": 0,
+    "sharpen_strength": 0,
+    "detail_recovery": 0,
+    "line_art_strength": 0,
     "brightness": 0,
     "contrast": 1,
     "saturation": 1,
@@ -57,8 +58,8 @@
     "interpolation_enabled": true,
     "interpolation_backend": "rife",
     "target_fps": 120,
-    "temporal_denoise_strength": 0.12,
-    "temporal_consistency_strength": 0.18,
+    "temporal_denoise_strength": 0,
+    "temporal_consistency_strength": 0,
     "half_precision": true
   },
   "processing": {
