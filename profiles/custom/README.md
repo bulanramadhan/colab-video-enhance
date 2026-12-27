@@ -6,7 +6,7 @@ Included editable examples:
 
 - `balanced`: Real-ESRGAN with restrained image processing and FFmpeg optical-flow interpolation.
 - `rife_120fps`: Real-ESRGAN plus neural RIFE interpolation to 120 FPS.
-- `realcugan_cpu`: Real-CUGAN CPU upscaling with optical-flow interpolation.
+- `realcugan_vulkan`: Real-CUGAN ncnn-vulkan upscaling (requires a working Vulkan device).
 - `anime4kcpp_rife`: Anime4KCPP v3.2 CNN upscaling plus RIFE interpolation.
 
 Enter the name without the `.json` extension. Leave the prompt empty to use `config/default.json` only. Copy or edit JSON files in the Drive profile directory; nested objects merge recursively over the base configuration.
