@@ -34,6 +34,7 @@ JOB_LOCK = threading.Lock()
 STATE_LOCK = threading.Lock()
 ACTIVE_PROCESS: subprocess.Popen[str] | None = None
 STOP_REQUESTED = threading.Event()
+JOB_STATE_FILE = LOG_DIR / "gradio-job-state.json"
 RECENT_LOGS: deque[str] = deque(maxlen=500)
 PROGRESS_RE = re.compile(
     r"Progres\s+(\d+)/(\d+)\s+\(([\d.]+)%\).*?estimasi sisa\s+([0-9:]+)",
@@ -47,6 +48,32 @@ def log(message: str) -> None:
     with STATE_LOCK:
         RECENT_LOGS.append(line)
 
+
+def save_job_state(status: str, progress: float, eta: str, logs: str, output: str | None = None) -> None:
+    """Persist latest job UI state on Drive for browser reconnection."""
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    payload = {"status": str(status), "progress": float(progress), "eta": str(eta),
+               "logs": str(logs)[-60000:], "output": output, "updated_at": time.time()}
+    temporary = JOB_STATE_FILE.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    temporary.replace(JOB_STATE_FILE)
+
+
+def read_job_state() -> dict:
+    try:
+        value = json.loads(JOB_STATE_FILE.read_text(encoding="utf-8"))
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError, json.JSONDecodeError):
+        return {"status": "Siap.", "progress": 0, "eta": "—", "logs": "", "output": None}
+
+
+def poll_job_state():
+    state = read_job_state()
+    output = state.get("output")
+    if output and not Path(output).is_file():
+        output = None
+    return (state.get("status", "Status tidak tersedia."), float(state.get("progress", 0) or 0),
+            state.get("eta", "—"), state.get("logs", ""), output)
 
 def deep_merge(base: dict, override: dict) -> dict:
     result = copy.deepcopy(base)
@@ -363,6 +390,7 @@ def run_job(
 ):
     global ACTIVE_PROCESS
     if not JOB_LOCK.acquire(blocking=False):
+        save_job_state("Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.")
         yield "Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.", None
         return
 
@@ -387,6 +415,7 @@ def run_job(
             "--config-json", json.dumps(config, ensure_ascii=False),
         ]
         log(f"Memulai job: {source.name} | preset={preset} | profile={profile_name}")
+        save_job_state("Menyiapkan worker...", 0, "Menghitung...", "")
         log("Konfigurasi web diterapkan setelah profil; pilihan web menjadi nilai akhir.")
         with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
             process = subprocess.Popen(
@@ -425,6 +454,7 @@ def run_job(
                     status = "Finalisasi audio/video..."
                 if STOP_REQUESTED.is_set():
                     status = "Permintaan Stop diterima..."
+                save_job_state(status, progress, eta, "\n".join(log_lines))
                 yield status, progress, eta, "\n".join(log_lines), None
             return_code = process.wait()
             with STATE_LOCK:
@@ -434,11 +464,13 @@ def run_job(
                 progress = 0
                 eta = "Dihentikan"
                 log("Job dihentikan.")
+                save_job_state(status, progress, eta, "\n".join(log_lines))
                 yield status, progress, eta, "\n".join(log_lines), None
                 return
             if return_code != 0:
                 status = f"Job gagal (exit {return_code})."
                 log(status)
+                save_job_state(status, progress, eta, "\n".join(log_lines))
                 yield status, progress, eta, "\n".join(log_lines), None
                 return
         elapsed = time.monotonic() - started
@@ -454,15 +486,18 @@ def run_job(
         if output_path and output_path.is_file():
             status = f"Selesai dalam {elapsed / 60:.1f} menit. Output tersimpan di Drive."
             log(f"Job selesai: {output_path} | durasi proses {elapsed:.1f}s")
+            save_job_state(status, 100, "00:00:00", "\n".join(log_lines), str(output_path))
             yield status, 100, "00:00:00", "\n".join(log_lines), str(output_path)
         else:
             status = "Worker selesai tetapi file output tidak ditemukan."
             log(status)
+            save_job_state(status, progress, "—", "\n".join(log_lines))
             yield status, progress, "—", "\n".join(log_lines), None
     except Exception as exc:
         message = f"ERROR: {type(exc).__name__}: {exc}"
         log(message)
         log_lines.append(message)
+        save_job_state(message, 0, "—", "\n".join(log_lines))
         yield message, 0, "—", "\n".join(log_lines), None
     finally:
         with STATE_LOCK:
@@ -515,6 +550,11 @@ def make_app():
     PROFILE_DIR.mkdir(parents=True, exist_ok=True)
     LOG_DIR.mkdir(parents=True, exist_ok=True)
     videos = list_videos()
+    restored = read_job_state()
+    restored_output = restored.get("output")
+    if restored_output and not Path(restored_output).is_file():
+        restored_output = None
+
     profiles = list_profiles()
 
     with gr.Blocks(title="Anime Video Enhancement", theme=gr.themes.Soft()) as demo:
@@ -587,12 +627,14 @@ def make_app():
         with gr.Row():
             start_button = gr.Button("Mulai enhancement", variant="primary")
             stop_button = gr.Button("Stop", variant="stop")
-        status = gr.Textbox(label="Status job", value="Siap.", interactive=False)
+        status = gr.Textbox(label="Status job", value=restored.get("status", "Siap."), interactive=False)
         with gr.Row():
-            progress = gr.Number(label="Progres (%)", value=0, precision=1, interactive=False)
-            eta = gr.Textbox(label="Estimasi sisa (ETA)", value="—", interactive=False)
-        logs = gr.Textbox(label="Log worker (live)", lines=18, max_lines=30, interactive=False)
-        output = gr.Video(label="Hasil enhancement", interactive=False)
+            progress = gr.Number(label="Progres (%)", value=float(restored.get("progress", 0) or 0), precision=1, interactive=False)
+            eta = gr.Textbox(label="Estimasi sisa (ETA)", value=restored.get("eta", "—"), interactive=False)
+        logs = gr.Textbox(label="Log worker (live)", value=restored.get("logs", ""), lines=18, max_lines=30, interactive=False)
+        output = gr.Video(label="Hasil enhancement", value=restored_output, interactive=False)
+        state_timer = gr.Timer(value=3.0, active=True)
+        state_timer.tick(poll_job_state, inputs=None, outputs=[status, progress, eta, logs, output], show_progress="hidden")
 
         refresh_videos.click(refresh_video_choices, outputs=video)
         profile.change(
