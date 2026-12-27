@@ -54,7 +54,7 @@ echo "[INFO] Session    : $SESSION_NAME"
 
 if ! colab status -s "$SESSION_NAME"; then
     echo "[INFO] Membuat Colab session..."
-    run_visible colab new -s "$SESSION_NAME" || { echo "[ERROR] Gagal membuat session."; exit 1; }
+    run_visible colab new -s "$SESSION_NAME" --gpu T4 || { echo "[ERROR] Gagal membuat session."; exit 1; }
 fi
 
 cat > "$TMP_DIR/check_drive.py" <<'PY'
