@@ -777,6 +777,213 @@ def temporal_stabilize(current, previous, settings):
     return np.rint(np.clip(result, 0, 255)).astype(np.uint8)
 
 
+def read_raw_bgr_frame(stream, width, height):
+    """Read one complete BGR24 frame from an FFmpeg stdout pipe."""
+    frame_bytes = width * height * 3
+    buffer = bytearray()
+    while len(buffer) < frame_bytes:
+        chunk = stream.read(frame_bytes - len(buffer))
+        if not chunk:
+            break
+        buffer.extend(chunk)
+    if not buffer:
+        return None
+    if len(buffer) != frame_bytes:
+        raise RuntimeError(
+            f"FFmpeg rawvideo pipe terpotong: {len(buffer)} dari {frame_bytes} byte."
+        )
+    return np.frombuffer(buffer, dtype=np.uint8).reshape(height, width, 3).copy()
+
+
+def process_video_pipe(source, cfg, info, backend, output, partial_output):
+    """Decode/encode raw frames through FFmpeg pipes without PNG frame folders."""
+    target = cfg["target"]
+    temporal = cfg["temporal"]
+    source_fps = info["fps"] or 24.0
+    requested_fps = float(temporal.get("target_fps", target.get("fps", source_fps)))
+    decode_fps = source_fps
+    input_filter = []
+    # When the requested output FPS is lower, drop frames before AI inference.
+    # This reduces both the number of model calls and the video-processing time.
+    if requested_fps > 0 and requested_fps < source_fps - 0.01:
+        decode_fps = requested_fps
+        input_filter = ["-vf", f"fps={decode_fps:g}"]
+        LOG.info(
+            "FPS sampling aktif sebelum inference: %.3f -> %.3f FPS.",
+            source_fps, decode_fps,
+        )
+
+    width, height = info["width"], info["height"]
+    target_width, target_height = int(target["width"]), int(target["height"])
+    frame_batch_size = backend.batch_size if isinstance(backend, AnimeVideoV3Backend) else 8
+    frame_bytes = width * height * 3
+    estimated_frames = max(1, int(round(info["duration"] * decode_fps)))
+    input_command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(source),
+        *input_filter, "-map", "0:v:0", "-vsync", "0",
+        "-f", "rawvideo", "-pix_fmt", "bgr24", "pipe:1",
+    ]
+
+    encode_args = ffmpeg_video_args(
+        cfg["output"].get("video_codec", "h264_nvenc"),
+        str(cfg["output"].get("preset", "veryfast")),
+        str(cfg["output"].get("crf", 20)),
+        str(cfg["output"].get("pixel_format", "yuv420p")),
+    )
+    audio_args = (
+        ["-c:a", "copy"]
+        if cfg["output"].get("audio_mode", "copy") == "copy"
+        else [
+            "-c:a", cfg["output"].get("audio_codec", "aac"),
+            "-b:a", cfg["output"].get("audio_bitrate", "192k"),
+        ]
+    )
+    subtitle_args = []
+    if cfg["output"].get("keep_subtitles", False):
+        subtitle_args = [
+            "-map", "1:s?",
+            "-c:s", "mov_text" if output.suffix.lower() in (".mp4", ".mov") else "copy",
+        ]
+    faststart_args = ["-movflags", "+faststart"] if output.suffix.lower() == ".mp4" else []
+    output_command = [
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-f", "rawvideo", "-pixel_format", "bgr24",
+        "-video_size", f"{target_width}x{target_height}",
+        "-framerate", f"{decode_fps:.8f}", "-i", "pipe:0",
+        "-i", str(source), "-map", "0:v:0", "-map", "1:a?",
+        "-map_metadata", "1", "-map_chapters", "1",
+    ]
+    output_command += subtitle_args + encode_args + audio_args + faststart_args
+    output_command.append(str(partial_output))
+
+    LOG.info(
+        "Pipeline FFmpeg pipe aktif | decode=%dx%d | output=%dx%d | batch=%d | AI=%s",
+        width, height, target_width, target_height, frame_batch_size,
+        "realesr-animevideov3" if backend else "non-AI",
+    )
+    started = time.perf_counter()
+    processing_started = started
+    stage_times = {
+        "ai_inference": 0.0, "resize": 0.0, "filters": 0.0,
+        "temporal": 0.0, "frame_pipe_io": 0.0,
+    }
+    processed = 0
+    previous_frame = None
+    input_error_file = tempfile.TemporaryFile()
+    output_error_file = tempfile.TemporaryFile()
+    decoder = None
+    encoder = None
+    try:
+        decoder = subprocess.Popen(
+            input_command, stdout=subprocess.PIPE, stderr=input_error_file,
+            bufsize=frame_bytes,
+        )
+        encoder = subprocess.Popen(
+            output_command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+            stderr=output_error_file, bufsize=frame_bytes,
+        )
+        assert decoder.stdout is not None and encoder.stdin is not None
+        eof = False
+        while not eof:
+            frames = []
+            for _ in range(frame_batch_size):
+                frame = read_raw_bgr_frame(decoder.stdout, width, height)
+                if frame is None:
+                    eof = True
+                    break
+                frames.append(frame)
+            if not frames:
+                break
+
+            if backend is not None:
+                ai_started = time.perf_counter()
+                if isinstance(backend, AnimeVideoV3Backend):
+                    frames = backend.enhance_batch(frames)
+                else:
+                    frames = [backend.enhance(frame) for frame in frames]
+                stage_times["ai_inference"] += time.perf_counter() - ai_started
+
+            for frame in frames:
+                resize_started = time.perf_counter()
+                frame = fit_frame(frame, target)
+                stage_times["resize"] += time.perf_counter() - resize_started
+
+                filter_started = time.perf_counter()
+                frame = postprocess(frame, cfg["image"])
+                stage_times["filters"] += time.perf_counter() - filter_started
+
+                temporal_started = time.perf_counter()
+                frame = temporal_stabilize(frame, previous_frame, temporal)
+                stage_times["temporal"] += time.perf_counter() - temporal_started
+                previous_frame = frame
+
+                pipe_started = time.perf_counter()
+                encoder.stdin.write(np.ascontiguousarray(frame).tobytes())
+                stage_times["frame_pipe_io"] += time.perf_counter() - pipe_started
+                processed += 1
+
+            if processed == len(frames) or processed % max(5, frame_batch_size) < len(frames):
+                elapsed = time.perf_counter() - processing_started
+                rate = processed / elapsed if elapsed > 0 else 0.0
+                remaining = max(0, estimated_frames - processed) / rate if rate > 0 else 0.0
+                LOG.info(
+                    "Progres %d/%d (%.1f%%) | rata-rata %.2f fps | estimasi sisa %s",
+                    processed, estimated_frames,
+                    min(100.0, processed * 100 / estimated_frames), rate,
+                    time.strftime("%H:%M:%S", time.gmtime(remaining)),
+                )
+
+        encoder.stdin.close()
+        encoder_code = encoder.wait()
+        decoder_code = decoder.wait()
+        input_error_file.seek(0)
+        output_error_file.seek(0)
+        input_error = input_error_file.read().decode("utf-8", "replace").strip()
+        output_error = output_error_file.read().decode("utf-8", "replace").strip()
+        if decoder_code:
+            raise RuntimeError("FFmpeg decode gagal: " + input_error[-2000:])
+        if encoder_code:
+            raise RuntimeError("FFmpeg NVENC encode/mux gagal: " + output_error[-2000:])
+        if processed == 0:
+            raise RuntimeError("FFmpeg pipe tidak menghasilkan frame.")
+        if not partial_output.is_file() or partial_output.stat().st_size < 1024:
+            raise RuntimeError("FFmpeg pipe tidak menghasilkan file output yang valid.")
+
+        check = probe(partial_output)
+        if check["width"] != target_width or check["height"] != target_height:
+            raise RuntimeError(
+                f"Resolusi output tidak sesuai target: {check['width']}x{check['height']}"
+            )
+        os.replace(partial_output, output)
+        total = time.perf_counter() - started
+        LOG.info(
+            "Durasi tahap pipe (detik): %s | ffmpeg_pipe_total=%.2f | total=%.2f",
+            " | ".join(f"{key}={value:.2f}" for key, value in stage_times.items()),
+            total, total,
+        )
+        LOG.info(
+            "Selesai: %s | %d frame | %.2f GiB",
+            output, processed, output.stat().st_size / 1024**3,
+        )
+        return output
+    except Exception:
+        for process in (decoder, encoder):
+            if process is not None and process.poll() is None:
+                process.terminate()
+        for process in (decoder, encoder):
+            if process is not None:
+                try:
+                    process.wait(timeout=10)
+                except Exception:
+                    process.kill()
+        raise
+    finally:
+        input_error_file.close()
+        output_error_file.close()
+        if partial_output.exists():
+            partial_output.unlink(missing_ok=True)
+
+
 def process_video(source, cfg):
     info = probe(source)
     LOG.info("Input: %s | %dx%d | %.3f FPS | %.1fs", source.name, info["width"], info["height"], info["fps"], info["duration"])
@@ -828,6 +1035,8 @@ def process_video(source, cfg):
     LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     partial_output = output.with_name(output.stem + ".partial" + output.suffix)
+    if not interpolation and (backend is None or isinstance(backend, AnimeVideoV3Backend)):
+        return process_video_pipe(source, cfg, info, backend, output, partial_output)
     partial_output.unlink(missing_ok=True)
     work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
     stage_times = {
