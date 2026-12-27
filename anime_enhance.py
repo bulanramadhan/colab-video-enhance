@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Colab worker for configurable anime video enhancement.
 
-AI upscaling uses the Real-ESRGAN Python API when enabled. Temporal interpolation
-is deliberately fail-closed until a compatible RIFE adapter is installed.
+AI upscaling uses the Real-ESRGAN Python API when enabled. Motion-compensated frame
+interpolation can use FFmpeg minterpolate; neural RIFE remains a future backend.
 """
 from __future__ import annotations
 
@@ -190,8 +190,11 @@ def process_video(source, cfg):
     info = probe(source)
     LOG.info("Input: %s | %dx%d | %.3f FPS | %.1fs", source.name, info["width"], info["height"], info["fps"], info["duration"])
     temporal = cfg["temporal"]
-    if temporal.get("interpolation_enabled") and info["fps"] and float(temporal.get("target_fps", 120)) > info["fps"] + 0.01:
-        raise RuntimeError("Frame interpolation diminta tetapi adapter RIFE belum tersedia. Matikan temporal.interpolation_enabled untuk mempertahankan FPS asli; RIFE akan diintegrasikan pada milestone berikutnya.")
+    interpolation = bool(temporal.get("interpolation_enabled"))
+    interpolation_backend = str(temporal.get("interpolation_backend", "ffmpeg_minterpolate")).lower()
+    target_fps = float(temporal.get("target_fps", cfg["target"].get("fps", 120)))
+    if interpolation and interpolation_backend not in ("ffmpeg_minterpolate",):
+        raise RuntimeError(f"Backend interpolasi {interpolation_backend} belum tersedia. Gunakan ffmpeg_minterpolate atau nonaktifkan interpolasi.")
     backend = make_backend(cfg)
     out_dir = Path(cfg["output"].get("directory") or source.parent)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -240,12 +243,21 @@ def process_video(source, cfg):
                 LOG.info("Frame %d/%d (%.1f%%)", index, len(files), index * 100 / len(files))
         fps = info["fps"] or 24.0
         video_codec = cfg["output"].get("video_codec", "libx265")
-        cmd = ["ffmpeg", "-hide_banner", "-y" if cfg["output"].get("overwrite") else "-n", "-framerate", f"{fps:.8f}", "-i", str(frames_out / "%08d.png"), "-i", str(source), "-map", "0:v:0", "-map", "1:a?", "-c:v", video_codec, "-preset", str(cfg["output"].get("preset", "slow")), "-crf", str(cfg["output"].get("crf", 18)), "-pix_fmt", str(cfg["output"].get("pixel_format", "yuv420p"))]
+        cmd = ["ffmpeg", "-hide_banner", "-y" if cfg["output"].get("overwrite") else "-n", "-framerate", f"{fps:.8f}", "-i", str(frames_out / "%08d.png"), "-i", str(source), "-map", "0:v:0", "-map", "1:a?"]
+        if interpolation and target_fps > fps + 0.01:
+            # Motion-compensated optical-flow interpolation (not a neural RIFE model).
+            vf = (f"minterpolate=fps={target_fps:g}:mi_mode=mci:"
+                  "mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+            cmd += ["-vf", vf]
+            LOG.info("Interpolasi motion-compensated: %.3f -> %.3f FPS (FFmpeg minterpolate)", fps, target_fps)
+        else:
+            LOG.info("FPS output dipertahankan: %.3f", fps)
+        cmd += ["-c:v", video_codec, "-preset", str(cfg["output"].get("preset", "slow")), "-crf", str(cfg["output"].get("crf", 18)), "-pix_fmt", str(cfg["output"].get("pixel_format", "yuv420p"))]
         if cfg["output"].get("audio_mode", "copy") == "copy":
             cmd += ["-c:a", "copy"]
         else:
             cmd += ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")]
-        cmd += ["-movflags", "+faststart", str(output)]
+        cmd += ["-shortest", "-movflags", "+faststart", str(output)]
         run(cmd, "Menyusun video dan mempertahankan audio")
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
