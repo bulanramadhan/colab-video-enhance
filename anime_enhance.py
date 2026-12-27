@@ -177,12 +177,24 @@ def ensure_python_dependencies():
     except Exception:
         pass
     LOG.info("Memasang paket inference Real-ESRGAN tanpa mengubah Torch/torchvision...")
-    subprocess.run([
-        sys.executable, "-m", "pip", "install", "--quiet", "--no-deps",
+    # BasicSR 1.4.2's legacy setup metadata can fail inside pip's isolated
+    # PEP 517 build environment on current Colab Python runtimes. Build against
+    # the already-provisioned runtime instead; --no-deps protects Colab's
+    # Torch/torchvision versions and pip output remains visible in the log.
+    try:
+        import setuptools  # noqa: F401
+        import wheel  # noqa: F401
+    except ImportError as exc:
+        raise RuntimeError(
+            "Tool build Python (setuptools/wheel) tidak tersedia di runtime Colab."
+        ) from exc
+    run([
+        sys.executable, "-m", "pip", "install",
+        "--disable-pip-version-check", "--no-build-isolation", "--no-deps",
         "basicsr==1.4.2", "realesrgan==0.3.0",
         "addict", "future", "lmdb", "PyYAML", "requests",
         "scikit-image", "scipy", "tqdm", "yapf"
-    ], check=True)
+    ], "Instalasi dependency Real-ESRGAN", stream=True)
     # BasicSR 1.4.2 imports a torchvision module removed by newer torchvision.
     try:
         import torchvision.transforms.functional_tensor  # noqa: F401
