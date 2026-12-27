@@ -703,7 +703,10 @@ def process_video(source, cfg):
             backend.enhance_files(files, batch_output_dir)
         target = cfg["target"]
         previous_frame = None
+        processing_started = time.perf_counter()
+        last_report = processing_started
         for index, path in enumerate(files, 1):
+            frame_started = time.perf_counter()
             frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if frame is None:
                 raise RuntimeError(f"Gagal membaca frame: {path.name}")
@@ -712,6 +715,9 @@ def process_video(source, cfg):
                 if frame is None:
                     raise RuntimeError(f"Gagal membaca frame hasil upscaler: {path.name}")
             elif backend:
+                if index == 1:
+                    LOG.info("Inference AI frame pertama dimulai (model sudah dimuat; tile=%s)...",
+                             cfg["upscale"].get("tile", "auto"))
                 frame = backend.enhance(frame)
             frame = postprocess(frame, cfg["image"])
             frame = fit_frame(frame, target)
@@ -720,8 +726,17 @@ def process_video(source, cfg):
             dest = frames_out / path.name
             if not cv2.imwrite(str(dest), frame):
                 raise RuntimeError(f"Gagal menulis frame: {dest.name}")
-            if index == 1 or index == len(files) or index % 25 == 0:
-                LOG.info("Frame %d/%d (%.1f%%)", index, len(files), index * 100 / len(files))
+            now = time.perf_counter()
+            if index == 1 or index == len(files) or index % 5 == 0:
+                elapsed = now - processing_started
+                rate = index / elapsed if elapsed > 0 else 0.0
+                remaining = (len(files) - index) / rate if rate > 0 else 0.0
+                LOG.info(
+                    "Progres %d/%d (%.1f%%) | frame %.1fs | rata-rata %.2f fps | estimasi sisa %s",
+                    index, len(files), index * 100 / len(files), now - frame_started,
+                    rate, time.strftime("%H:%M:%S", time.gmtime(remaining))
+                )
+                last_report = now
         fps = info["fps"] or 24.0
         video_codec = cfg["output"].get("video_codec", "hevc_nvenc")
         preset = str(cfg["output"].get("preset", "medium"))
