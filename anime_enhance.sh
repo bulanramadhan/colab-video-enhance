@@ -39,6 +39,7 @@ GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
 COLAB_REPO_DIR="${COLAB_REPO_DIR:-/content/colab-video-enhance}"
 DRIVE_SOURCE="${DRIVE_SOURCE:-$DEFAULT_FOLDER}"
 DRIVE_OUTPUT="${DRIVE_OUTPUT:-$DEFAULT_FOLDER/Enhanced}"
+DRIVE_LOG_DIR="${DRIVE_LOG_DIR:-$DEFAULT_FOLDER/EnhancerLogs}"
 DEFAULT_CONFIG="${DEFAULT_CONFIG:-config/default.json}"
 
 echo "============================================================"
@@ -79,12 +80,13 @@ read -r -p "Config JSON lokal (kosong = default): " CONFIG_OVERRIDE
 CONFIG_PATH="${CONFIG_OVERRIDE:-$SCRIPT_DIR/$DEFAULT_CONFIG}"
 [[ -f "$CONFIG_PATH" ]] || { echo "[ERROR] Config tidak ditemukan: $CONFIG_PATH"; exit 1; }
 
-python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" <<'PY'
+python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" "$DRIVE_LOG_DIR" <<'PY'
 import json, sys
-out, cfg, source, dest = sys.argv[1:]
+out, cfg, source, dest, log_dir = sys.argv[1:]
 with open(cfg, encoding="utf-8") as f: data = json.load(f)
 data.setdefault("input", {})["path"] = source
 data.setdefault("output", {})["directory"] = dest
+data.setdefault("runtime", {})["log_dir"] = log_dir
 with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
 print("[OK] Konfigurasi proses disiapkan.")
 PY
@@ -131,7 +133,7 @@ else:
     git(["clone", "--branch", branch, "--single-branch", repo, dest])
 print("[OK] Source repository siap.", flush=True)
 # Ensure no credential header is inherited by the actual worker.
-P["config"]["runtime"] = {"repo_dir": dest}
+P["config"].setdefault("runtime", {})["repo_dir"] = dest
 os.environ.pop("GITHUB_TOKEN", None)
 worker = os.path.join(dest, "anime_enhance.py")
 subprocess.run([sys.executable, worker, "--config-json", json.dumps(P["config"])], check=True)
