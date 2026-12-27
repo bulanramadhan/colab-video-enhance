@@ -62,7 +62,7 @@ Edit `config/default.json` or create a profile. Key settings:
 - `upscale.scale`, `tile`, `tile_pad`, `half_precision`: model controls.
 - `image.*_strength`: denoise, deblur-like unsharp masking, sharpening, detail recovery and line-art enhancement (0–1).
 - `temporal.interpolation_backend`: `ffmpeg_minterpolate` or `rife`.
-- `temporal.target_fps`: output frame rate, default 120.
+- `temporal.target_fps`: output frame rate, default 120. RIFE uses power-of-two neural interpolation internally, then resamples to the exact target FPS while preserving clip duration.\n- `temporal.half_precision`: use FP16 RIFE inference on supported CUDA GPUs.
 - `temporal.temporal_denoise_strength / temporal_consistency_strength`: confidence-gated motion-compensated temporal blending (0–1).
 - `output.*`: container, video codec, CRF, preset, audio and subtitle handling.
 - `processing.device`: Real-ESRGAN `auto`, `cuda` or `cpu`.
