@@ -339,6 +339,21 @@ class Anime4KCPPBackend:
         self.threads = int(settings.get("threads", 2))
         self.temp = Path(tempfile.mkdtemp(prefix="anime4kcpp_", dir="/content"))
 
+    def enhance_files(self, files, output_dir):
+        output_dir.mkdir(parents=True, exist_ok=True)
+        chunk_size = 32
+        for offset in range(0, len(files), chunk_size):
+            chunk = files[offset:offset + chunk_size]
+            outputs = [output_dir / path.name for path in chunk]
+            cmd = [str(self.binary), "-i", *[str(path) for path in chunk],
+                   "-o", *[str(path) for path in outputs],
+                   "-m", self.model, "-p", self.processor, "-d", str(self.device),
+                   "-f", str(self.factor), "-t", str(self.threads)]
+            run(cmd, f"Anime4KCPP batch {offset + 1}-{offset + len(chunk)}", cwd=str(self.binary.parent))
+            missing = [str(path) for path in outputs if not path.is_file()]
+            if missing:
+                raise RuntimeError("Anime4KCPP tidak menghasilkan seluruh frame: " + ", ".join(missing[:5]))
+
     def enhance(self, frame):
         source = self.temp / "input.png"
         target = self.temp / "output.png"
@@ -356,7 +371,7 @@ class Anime4KCPPBackend:
 
 
 class RealCUGANBackend:
-    """Real-CUGAN ncnn Vulkan command-line adapter."""
+    """Real-CUGAN ncnn-vulkan CLI with both CPU (-g -1) and Vulkan GPU modes."""
     def __init__(self, settings, runtime):
         cache = Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "realcugan"
         cache.mkdir(parents=True, exist_ok=True)
@@ -389,6 +404,19 @@ class RealCUGANBackend:
         self.tile = int(settings.get("tile", 0))
         self.gpu = int(settings.get("gpu_id", 0))
         self.temp = Path(tempfile.mkdtemp(prefix="realcugan_", dir="/content"))
+
+    def enhance_files(self, files, output_dir):
+        if not files:
+            return
+        input_dir = files[0].parent
+        output_dir.mkdir(parents=True, exist_ok=True)
+        cmd = [str(self.binary), "-i", str(input_dir), "-o", str(output_dir),
+               "-m", str(self.model_dir), "-s", str(self.scale), "-n", str(self.noise),
+               "-t", str(self.tile), "-g", str(self.gpu)]
+        run(cmd, "Real-CUGAN batch inference", cwd=str(self.binary.parent))
+        missing = [str(output_dir / path.name) for path in files if not (output_dir / path.name).is_file()]
+        if missing:
+            raise RuntimeError("Real-CUGAN tidak menghasilkan seluruh frame: " + ", ".join(missing[:5]))
 
     def enhance(self, frame):
         source = self.temp / "input.png"
@@ -554,13 +582,31 @@ def process_video(source, cfg):
         if not files:
             raise RuntimeError("Tidak ada frame yang berhasil diekstrak.")
         LOG.info("Memproses %d frame...", len(files))
+        batch_output_dir = None
+        if backend and hasattr(backend, "enhance_files"):
+            selected_dir = frames_in
+            if limit > 0 and len(files) < len(list(frames_in.glob("*.png"))):
+                selected_dir = work / "selected"
+                selected_dir.mkdir()
+                selected_files = []
+                for path in files:
+                    link = selected_dir / path.name
+                    os.symlink(path, link)
+                    selected_files.append(link)
+                files = selected_files
+            batch_output_dir = work / "upscaled"
+            backend.enhance_files(files, batch_output_dir)
         target = cfg["target"]
         previous_frame = None
         for index, path in enumerate(files, 1):
             frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if frame is None:
                 raise RuntimeError(f"Gagal membaca frame: {path.name}")
-            if backend:
+            if batch_output_dir is not None:
+                frame = cv2.imread(str(batch_output_dir / path.name), cv2.IMREAD_COLOR)
+                if frame is None:
+                    raise RuntimeError(f"Gagal membaca frame hasil upscaler: {path.name}")
+            elif backend:
                 frame = backend.enhance(frame)
             frame = postprocess(frame, cfg["image"])
             frame = fit_frame(frame, target)
