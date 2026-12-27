@@ -102,6 +102,9 @@ if token:
 payload = {"repo": repo, "branch": branch, "repo_dir": repo_dir, "header": header, "config": config}
 bootstrap = r'''
 import json, os, subprocess, sys
+# The wrapper contains a temporary auth header; unlink it as soon as Python has loaded it.
+try: os.remove(__file__)
+except OSError: pass
 P = json.loads(__PAYLOAD__)
 repo, branch, dest, header = P["repo"], P["branch"], P["repo_dir"], P["header"]
 def git(args):
