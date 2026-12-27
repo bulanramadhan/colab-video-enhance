@@ -155,11 +155,25 @@ def postprocess(frame, settings):
     if denoise > 0:
         strength = max(1, min(30, round(denoise * 30)))
         frame = cv2.fastNlMeansDenoisingColored(frame, None, strength, strength, 7, 21)
-    sharpen = float(image.get("sharpen_strength", 0)) + float(image.get("detail_recovery", 0)) * 0.5
-    if sharpen > 0:
-        amount = min(2.5, sharpen * 2.0)
-        blur = cv2.GaussianBlur(frame, (0, 0), 1.2)
+    # Configurable deblur/sharpen/detail recovery using restrained unsharp masking.
+    deblur = max(0.0, float(image.get("deblur_strength", 0)))
+    sharpen = max(0.0, float(image.get("sharpen_strength", 0)))
+    detail = max(0.0, float(image.get("detail_recovery", 0)))
+    amount = min(2.5, deblur * 0.8 + sharpen * 1.2 + detail * 0.5)
+    if amount > 0:
+        blur = cv2.GaussianBlur(frame, (0, 0), 1.0 if deblur else 1.2)
         frame = cv2.addWeighted(frame, 1.0 + amount, blur, -amount, 0)
+    # Line-art enhancement is edge-masked to avoid globally increasing contrast.
+    line_strength = max(0.0, min(1.0, float(image.get("line_art_strength", 0))))
+    if line_strength > 0:
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        edges = cv2.Canny(gray, 55, 135)
+        mask = cv2.dilate(edges, np.ones((2, 2), np.uint8), iterations=1)
+        mask = cv2.GaussianBlur(mask, (3, 3), 0).astype(np.float32) / 255.0
+        high = cv2.GaussianBlur(frame, (0, 0), 0.8)
+        edge_detail = cv2.addWeighted(frame, 1.0 + line_strength, high, -line_strength, 0)
+        frame = np.clip(frame.astype(np.float32) * (1.0 - mask[:, :, None]) +
+                        edge_detail.astype(np.float32) * mask[:, :, None], 0, 255).astype(np.uint8)
     contrast = float(image.get("contrast", 1.0))
     brightness = float(image.get("brightness", 0.0)) * 255
     if contrast != 1.0 or brightness:
@@ -257,6 +271,12 @@ def process_video(source, cfg):
             cmd += ["-c:a", "copy"]
         else:
             cmd += ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")]
+        if cfg["output"].get("keep_subtitles", False):
+            cmd += ["-map", "1:s?"]
+            if container.lower() == "mp4":
+                cmd += ["-c:s", "mov_text"]
+            else:
+                cmd += ["-c:s", "copy"]
         cmd += ["-shortest", "-movflags", "+faststart", str(output)]
         run(cmd, "Menyusun video dan mempertahankan audio")
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
