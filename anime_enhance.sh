@@ -185,6 +185,12 @@ elif engine == "3":
 else:
     data["upscale"]["enabled"] = False
 
+# CUDA is mandatory for Real-ESRGAN and neural RIFE; never silently fall back to CPU.
+if ((data["upscale"].get("enabled", True) and data["upscale"].get("backend") == "realesrgan")
+        or (data["temporal"].get("interpolation_enabled")
+            and data["temporal"].get("interpolation_backend") == "rife")):
+    data.setdefault("processing", {})["device"] = "cuda"
+
 data.setdefault("input", {})["path"] = source
 data.setdefault("output", {})["directory"] = dest
 runtime = data.setdefault("runtime", {})
@@ -199,6 +205,8 @@ print(f"Mode: {['', 'Cepat', 'Seimbang', 'Kualitas tinggi', 'Kustom'][int(mode)]
 print(f"Output: {data['target']['width']}x{data['target']['height']} @ {data['target']['fps']} FPS")
 if data["upscale"].get("enabled", True):
     print(f"Engine AI: {data['upscale']['backend']} | Skala x{data['upscale']['scale']} | Model: {data['upscale'].get('model', 'default')}")
+    if data["upscale"]["backend"] == "realesrgan":
+        print("Perangkat inference: CUDA (wajib; job dibatalkan jika GPU Colab tidak terdeteksi)")
     if data["upscale"]["backend"] == "realcugan":
         print(f"Real-CUGAN: noise level {data['upscale'].get('noise_level', 0)} | GPU id {data['upscale'].get('gpu_id', 0)}")
     elif data["upscale"]["backend"] == "anime4kcpp":
