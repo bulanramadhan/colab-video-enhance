@@ -295,6 +295,14 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s", datefmt="%H:%M:%S")
     cfg = load_config(args)
+    log_dir = cfg.get("runtime", {}).get("log_dir")
+    if log_dir:
+        Path(log_dir).mkdir(parents=True, exist_ok=True)
+        log_file = Path(log_dir) / f"anime-enhance-{time.strftime('%Y%m%d-%H%M%S')}.log"
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(message)s"))
+        LOG.addHandler(file_handler)
+        LOG.info("Log disimpan ke Google Drive: %s", log_file)
     source = Path(cfg["input"].get("path", "")).expanduser()
     if not source.exists():
         raise FileNotFoundError(f"Input tidak ditemukan: {source}")
