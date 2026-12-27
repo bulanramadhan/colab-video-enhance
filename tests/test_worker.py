@@ -27,18 +27,20 @@ class WorkerUnitTests(unittest.TestCase):
         self.assertEqual(merged["upscale"], {"scale": 4, "tile": 128})
         self.assertEqual(merged["output"]["crf"], 18)
 
-    def test_source_meeting_target_skips_super_resolution(self):
+    def test_source_meeting_smaller_target_skips_super_resolution(self):
         source = {"width": 1430, "height": 720}
-        self.assertTrue(worker.source_meets_target(
-            source, {"width": 1280, "height": 720, "preserve_aspect_ratio": True}
-        ))
-        self.assertTrue(worker.source_meets_target(
-            {"width": 1920, "height": 1080},
-            {"width": 1280, "height": 720, "preserve_aspect_ratio": True},
-        ))
-        self.assertFalse(worker.source_meets_target(
-            source, {"width": 1920, "height": 1080, "preserve_aspect_ratio": True}
-        ))
+        smaller_target = {"width": 1280, "height": 720, "preserve_aspect_ratio": True}
+        self.assertTrue(worker.source_meets_target(source, smaller_target))
+        self.assertTrue(worker.should_skip_upscale(source, smaller_target))
+        larger_target = {"width": 1920, "height": 1080, "preserve_aspect_ratio": True}
+        self.assertFalse(worker.source_meets_target(source, larger_target))
+        self.assertFalse(worker.should_skip_upscale(source, larger_target))
+
+    def test_native_resolution_still_runs_ai_restoration(self):
+        source = {"width": 1920, "height": 1080}
+        target = {"width": 1920, "height": 1080, "preserve_aspect_ratio": True}
+        self.assertTrue(worker.source_meets_target(source, target))
+        self.assertFalse(worker.should_skip_upscale(source, target))
 
     def test_raw_bgr_pipe_reads_complete_frame(self):
         frame = np.arange(18, dtype=np.uint8).reshape(2, 3, 3)
