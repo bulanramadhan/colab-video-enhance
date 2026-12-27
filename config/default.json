@@ -54,16 +54,12 @@
     "gamma": 1
   },
   "temporal": {
-    "denoise_enabled": false,
-    "consistency_strength": 0,
     "interpolation_enabled": true,
     "interpolation_backend": "ffmpeg_minterpolate",
     "target_fps": 120
   },
   "processing": {
-    "batch_size": 1,
     "max_frames": 0,
-    "resume": true,
     "keep_temp": false,
     "device": "auto"
   }
