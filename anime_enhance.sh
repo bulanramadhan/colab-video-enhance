@@ -88,10 +88,10 @@ import sys
 from pathlib import Path
 script, *folders = sys.argv[1:]
 Path(script).write_text(
-    "from pathlib import Path\\n"
-    "for value in " + repr(folders) + ":\\n"
-    "    Path(value).expanduser().mkdir(parents=True, exist_ok=True)\\n"
-    "    print('[OK] Folder siap: ' + value, flush=True)\\n",
+    "from pathlib import Path\n"
+    "for value in " + repr(folders) + ":\n"
+    "    Path(value).expanduser().mkdir(parents=True, exist_ok=True)\n"
+    "    print('[OK] Folder siap: ' + value, flush=True)\n",
     encoding="utf-8"
 )
 PY
@@ -152,8 +152,8 @@ def git(args):
     proc = subprocess.run(["git"] + args, env=env, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, text=True)
     if proc.returncode:
-        detail = "\\n".join(proc.stdout.splitlines()[-25:])
-        raise RuntimeError("Git operation failed (credentials redacted).\\n" + detail)
+        detail = "\n".join(proc.stdout.splitlines()[-25:])
+        raise RuntimeError("Git operation failed (credentials redacted).\n" + detail)
 os.makedirs(os.path.dirname(dest), exist_ok=True)
 if os.path.isdir(os.path.join(dest, ".git")):
     remote = subprocess.check_output(["git", "-C", dest, "remote", "get-url", "origin"], text=True).strip()
@@ -196,7 +196,7 @@ for worker_line in worker_proc.stdout:
         worker_tail.pop(0)
 worker_code = worker_proc.wait()
 if worker_code:
-    detail = "\\n".join(worker_tail)
+    detail = "\n".join(worker_tail)
     raise RuntimeError(
         "Enhancement worker gagal (exit " + str(worker_code) + "). "
         "Pesan error worker ada di output di atas.\n" + detail
