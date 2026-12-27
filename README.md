@@ -5,7 +5,7 @@ Configurable anime-video enhancement pipeline controlled from Termux and execute
 ## Architecture
 
 - **Termux controller**: `anime_enhance.sh` has no interactive menu. It checks/creates a T4 session, mounts Drive, clones/updates only `gradio-ui`, and launches Gradio as a detached Colab process. A local session marker prevents silently creating a second runtime if the CLI loses its session reference.
-- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. The interface is organized into separate tabs (Beranda & Upload, Enhancement, Antrean, Profil), supports direct multi-video upload from a device into the persistent Drive `source` folder, Drive source selection, quality presets, advanced controls, profile load/save, five-second preview, a persistent SQLite queue, queue ordering/pause/retry/removal, Stop, progress, ETA, and live logs. Styling is mobile-first with responsive stacked controls, horizontally scrollable page navigation, and large touch targets for Android phones.
+- **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. The interface is organized into separate tabs (Beranda & Upload, Enhancement, Antrean, Profil), supports direct multi-video upload from a device into the persistent Drive `source` folder, Drive source selection, quality presets, advanced controls, profile load/save, five-second preview, a persistent SQLite queue, queue ordering/pause/retry/removal, Stop, progress, ETA, and live logs. When a source video is selected, output width, height, and fractional FPS are read from its metadata and become the defaults; changing a quality preset keeps those native dimensions/FPS. They can still be edited manually. Styling is mobile-first with responsive stacked controls, horizontally scrollable page navigation, and large touch targets for Android phones.
 - **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast, direct-encode, FFmpeg minterpolate, and RIFE jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files.
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
 - **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Pipe-based jobs avoid temporary PNG frame sequences; RIFE uses a temporary NVENC MP4 intermediate under `/content`.
@@ -73,7 +73,7 @@ Profiles are ordinary editable JSON files. Bundled templates are loaded directly
 
 Edit `config/default.json` or create a profile. Key settings:
 
-- `target.width / target.height`: output canvas; default 1920×1080.
+- `target.width / target.height`: output canvas. In the Gradio UI, initial values automatically match the selected source video's native width and height; edit them only when a different output size is intended.
 - `target.preserve_aspect_ratio`: retain the entire source image; no crop.
 - `upscale.backend`: `realesrgan`, `realcugan` or `anime4kcpp` (Anime4KCPP v3.2 CNN model, not the original GLSL shader chain).
 - `upscale.model`: `realesr-animevideov3` is the Gradio branch's compact anime-video model.
