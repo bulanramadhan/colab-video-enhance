@@ -51,6 +51,11 @@ class WorkerUnitTests(unittest.TestCase):
         result = worker.temporal_stabilize(current, previous, {"temporal_denoise_strength": 0.3, "temporal_consistency_strength": 0.3})
         self.assertTrue(np.array_equal(current, result))
 
+    def test_rife_power_of_two_plan_preserves_target_rate(self):
+        self.assertEqual(worker.rife_interpolation_plan(24.0, 120.0), (3, 192))
+        self.assertEqual(worker.rife_interpolation_plan(30.0, 120.0), (2, 120))
+        self.assertEqual(worker.rife_interpolation_plan(60.0, 120.0), (1, 120))
+
     def test_postprocess_identity_settings(self):
         frame = np.random.default_rng(7).integers(0, 256, (24, 32, 3), dtype=np.uint8)
         result = worker.postprocess(frame.copy(), {"denoise_strength": 0, "deblur_strength": 0,
