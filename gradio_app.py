@@ -695,7 +695,33 @@ def make_app():
     return demo
 
 
+def recover_interrupted_job() -> None:
+    """Do not present a stale persisted 'running' state after this server starts."""
+    state = read_job_state()
+    status = str(state.get("status", "")).lower()
+    active_markers = (
+        "memproses", "menyiapkan worker", "interpolasi rife",
+        "finalisasi audio/video", "permintaan stop",
+    )
+    if any(marker in status for marker in active_markers):
+        note = (
+            "\\n[RECOVERY] Server Gradio dimulai ulang saat job sebelumnya berstatus aktif. "
+            "Proses worker lama tidak lagi dapat dipastikan hidup. Output parsial mungkin ada, "
+            "tetapi pipeline saat ini belum mendukung resume otomatis dari frame terakhir. "
+            "Periksa file .partial dan log sebelum menjalankan ulang."
+        )
+        save_job_state(
+            "Job terputus saat runtime/server berhenti. Periksa output parsial dan log; "
+            "resume otomatis belum tersedia.",
+            float(state.get("progress", 0) or 0),
+            "Tidak tersedia",
+            str(state.get("logs", ""))[-55000:] + note,
+            state.get("output"),
+        )
+
+
 def main():
+    recover_interrupted_job()
     username = "anime-" + secrets.token_hex(3)
     password = secrets.token_urlsafe(12)
     log(f"Login Gradio: username={username} password={password}")
