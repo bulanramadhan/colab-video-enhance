@@ -132,9 +132,13 @@ def probe_source_video(filename: str) -> dict:
         if not streams:
             raise ValueError("Video tidak memiliki stream gambar.")
         stream = streams[0]
-        rate = stream.get("avg_frame_rate") or stream.get("r_frame_rate") or "0/1"
+        rate = stream.get("avg_frame_rate") or "0/0"
         numerator, _, denominator = rate.partition("/")
-        fps_value = float(numerator) / float(denominator or 1)
+        fps_value = float(numerator) / float(denominator or 0) if float(denominator or 0) else 0.0
+        if fps_value <= 0:
+            rate = stream.get("r_frame_rate") or "0/0"
+            numerator, _, denominator = rate.partition("/")
+            fps_value = float(numerator) / float(denominator or 0) if float(denominator or 0) else 0.0
         width_value, height_value = int(stream["width"]), int(stream["height"])
     except FileNotFoundError:
         # OpenCV is already a worker dependency; use it if ffprobe is not on PATH.
@@ -808,9 +812,20 @@ def make_app():
         restored_output = None
     profiles = list_profiles()
     initial_source = videos[0] if videos else None
-    initial_metadata = probe_source_video(initial_source) if initial_source else {
-        "width": 1280, "height": 720, "fps": 30.0
-    }
+    try:
+        initial_metadata = probe_source_video(initial_source) if initial_source else {
+            "width": 1280, "height": 720, "fps": 30.0
+        }
+        initial_metadata_note = (
+            f"**Default mengikuti video sumber:** {initial_metadata['width']} × "
+            f"{initial_metadata['height']} · {initial_metadata['fps']:.3f} FPS."
+        )
+    except Exception as exc:
+        initial_metadata = {"width": 1280, "height": 720, "fps": 30.0}
+        initial_metadata_note = (
+            f"Metadata video awal belum dapat dibaca ({type(exc).__name__}). "
+            "Pilih ulang video untuk mencoba membaca resolusi dan FPS."
+        )
 
     custom_css = """
     /* Mobile-first layout: comfortable touch targets and no forced horizontal layout. */
@@ -907,10 +922,7 @@ def make_app():
                     width = gr.Number(value=initial_metadata["width"], precision=0, label="Lebar output (px)")
                     height = gr.Number(value=initial_metadata["height"], precision=0, label="Tinggi output (px)")
                     fps = gr.Number(value=round(float(initial_metadata["fps"]), 3), precision=3, label="FPS output")
-                source_video_info = gr.Markdown(
-                    f"**Default mengikuti video sumber:** {initial_metadata['width']} × "
-                    f"{initial_metadata['height']} · {initial_metadata['fps']:.3f} FPS."
-                )
+                source_video_info = gr.Markdown(initial_metadata_note)
                 video.change(
                     source_defaults_for_ui,
                     inputs=video,
