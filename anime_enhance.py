@@ -438,8 +438,19 @@ def temporal_stabilize(current, previous, settings):
         return current
     prev_gray = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
     curr_gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
-    flow = cv2.calcOpticalFlowFarneback(prev_gray, curr_gray, None, 0.5, 3, 21, 3, 5, 1.2, 0)
     height, width = curr_gray.shape
+    flow_scale = min(1.0, 720.0 / max(height, width))
+    if flow_scale < 1.0:
+        small_size = (max(1, round(width * flow_scale)), max(1, round(height * flow_scale)))
+        prev_small = cv2.resize(prev_gray, small_size, interpolation=cv2.INTER_AREA)
+        curr_small = cv2.resize(curr_gray, small_size, interpolation=cv2.INTER_AREA)
+    else:
+        prev_small, curr_small = prev_gray, curr_gray
+    flow = cv2.calcOpticalFlowFarneback(prev_small, curr_small, None, 0.5, 3, 21, 3, 5, 1.2, 0)
+    if flow_scale < 1.0:
+        flow = cv2.resize(flow, (width, height), interpolation=cv2.INTER_LINEAR)
+        flow[:, :, 0] /= flow_scale
+        flow[:, :, 1] /= flow_scale
     grid_x, grid_y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
     warped = cv2.remap(previous, grid_x - flow[:, :, 0], grid_y - flow[:, :, 1],
                        interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
