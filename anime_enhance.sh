@@ -108,6 +108,13 @@ read -r -p "Nama profil Drive (kosong = tanpa profil): " PROFILE_NAME
 
 python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" "$DRIVE_LOG_DIR" "$DRIVE_PROFILE_DIR" "$DRIVE_MODEL_DIR" "$PROFILE_NAME" <<'PY'
 import json, re, sys
+# This Python block is supplied through a heredoc, so stdin is the script itself.
+# Read interactive answers from the controlling Termux terminal instead.
+try:
+    sys.stdin = open("/dev/tty", "r", encoding="utf-8")
+except OSError as exc:
+    raise SystemExit("Terminal interaktif tidak tersedia (/dev/tty); jalankan bash anime_enhance.sh langsung dari Termux, tanpa pipe atau background.") from exc
+
 out, cfg, source, dest, log_dir, profile_dir, model_dir, profile = sys.argv[1:]
 with open(cfg, encoding="utf-8") as f: data = json.load(f)
 
