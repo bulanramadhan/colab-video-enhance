@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/bash
 set -Eeuo pipefail
-readonly SESSION_NAME="anime-enhance"
+readonly SESSION_NAME="anime-enhance-gradio"
 readonly REPO_URL="https://github.com/bulanramadhan/colab-video-enhance.git"
 readonly BRANCH="gradio-ui"
-readonly REPO_DIR="/content/colab-video-enhance"
+readonly REPO_DIR="/content/colab-video-enhance-gradio"
 readonly DRIVE_BASE="/content/drive/MyDrive/colab-projects/video-enhance"
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly ENV_FILE="$SCRIPT_DIR/.env"
@@ -77,7 +77,9 @@ if token:
     raw = base64.b64encode(("x-access-token:" + token).encode()).decode()
     header = "AUTHORIZATION: basic " + raw
 payload = {"repo": repo, "branch": branch, "repo_dir": repo_dir,
-           "drive_base": drive_base, "header": header}
+           "drive_base": drive_base, "header": header,
+           "output_dir": os.path.join(drive_base, "output-gradio-ui"),
+           "log_dir": os.path.join(drive_base, "log-gradio-ui")}
 source = r'''
 import json, os, subprocess, sys
 P = json.loads(__PAYLOAD__)
@@ -151,6 +153,10 @@ try:
 except Exception:
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gradio>=5,<6"], check=True)
 os.environ.pop("GITHUB_TOKEN", None)
+os.environ["ANIME_ENHANCE_OUTPUT_DIR"] = P["output_dir"]
+os.environ["ANIME_ENHANCE_LOG_DIR"] = P["log_dir"]
+print("[INFO] Output Gradio: " + P["output_dir"], flush=True)
+print("[INFO] Log Gradio: " + P["log_dir"], flush=True)
 print("[INFO] Memulai Gradio. Link dan password akan muncul di bawah.", flush=True)
 os.execv(sys.executable, [sys.executable, app])
 '''
