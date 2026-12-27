@@ -431,6 +431,16 @@ def postprocess(frame, settings):
     return frame
 
 
+def rife_interpolation_plan(input_fps, target_fps):
+    """RIFE creates power-of-two intermediate frames; final mux resamples to exact target FPS."""
+    ratio = target_fps / input_fps
+    if ratio <= 1:
+        return 0, int(round(input_fps))
+    exponent = max(1, int(np.ceil(np.log2(ratio))))
+    native_fps = max(1, int(round(input_fps * (2 ** exponent))))
+    return exponent, native_fps
+
+
 def fit_frame(frame, target):
     """Resize into the target canvas without cropping or distorting the source."""
     tw, th = int(target["width"]), int(target["height"])
@@ -580,18 +590,20 @@ def process_video(source, cfg):
                 "runpy.run_path(sys.argv[0], run_name='__main__')\n",
                 encoding="utf-8"
             )
+            rife_exp, rife_native_fps = rife_interpolation_plan(fps, target_fps)
             rife_cmd = [sys.executable, str(runner), str(rife_repo / "inference_video.py"),
                         "--video", str(intermediate), "--output", str(interpolated),
-                        "--fps", str(int(round(target_fps))), "--model", str(rife_model)]
+                        "--fps", str(rife_native_fps), "--exp", str(rife_exp), "--model", str(rife_model)]
             try:
                 import torch
-                if bool(cfg["upscale"].get("half_precision", True)) and torch.cuda.is_available():
+                if bool(temporal.get("half_precision", True)) and torch.cuda.is_available():
                     rife_cmd.append("--fp16")
             except Exception:
                 pass
             run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo))
             mux = ["ffmpeg", "-hide_banner", "-y", "-i", str(interpolated), "-i", str(source),
-                   "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"]
+                   "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
+                   "-vf", f"fps={target_fps:g}"]
             mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
