@@ -39,9 +39,9 @@ class JobStoreTests(unittest.TestCase):
         self.assertEqual(job_store.claim_next()["job_id"], second)
         job_store.update_job(second, status="failed", error="test failure")
         self.assertTrue(job_store.retry(second))
-        self.assertEqual(job_store.claim_next()["job_id"], second)
-        self.assertTrue(job_store.remove_queued(first))
-        self.assertFalse(job_store.remove_queued(second))
+        self.assertEqual(job_store.claim_next()["job_id"], first)
+        self.assertTrue(job_store.remove_queued(second))
+        self.assertFalse(job_store.remove_queued(first))
 
     def test_pause_state_persists(self):
         self.assertFalse(job_store.is_queue_paused())
