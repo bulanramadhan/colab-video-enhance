@@ -17,3 +17,7 @@ temp/
 *.mp4
 *.mkv
 *.webm
+*.mov
+*.avi
+*.m4v
+*.partial.*
