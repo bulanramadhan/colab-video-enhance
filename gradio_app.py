@@ -125,8 +125,9 @@ def preview_video(filename: str):
     source = (SOURCE_DIR / Path(filename).name).resolve()
     if source.parent != SOURCE_DIR.resolve() or not source.is_file():
         raise gr.Error("File sumber tidak ditemukan atau nama file tidak valid.")
-    preview_dir = Path(tempfile.mkdtemp(prefix="anime-preview-", dir="/content"))
-    preview_path = preview_dir / "preview-5s.mp4"
+    preview_dir = OUTPUT_DIR / ".previews"
+    preview_dir.mkdir(parents=True, exist_ok=True)
+    preview_path = preview_dir / f"preview-{time.time_ns()}.mp4"
     command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-ss", "0", "-i", str(source), "-t", "5", "-an",
@@ -217,8 +218,8 @@ def build_job_config(
         model_dir=str(MODEL_DIR),
     )
 
-    # The worker currently supports Real-ESRGAN x4 anime_6B. Skip it when the
-    # source already meets the requested canvas; this is also enforced by worker.
+    # The worker uses the compact realesr-animevideov3 CUDA backend. The
+    # worker skips AI when the source already meets the requested canvas.
     return config, source
 
 
@@ -512,6 +513,7 @@ def main():
         server_port=7860,
         share=True,
         auth=(username, password),
+        allowed_paths=[str(DRIVE_ROOT)],
         show_error=True,
         prevent_thread_lock=True,
     )
