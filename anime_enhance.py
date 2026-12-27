@@ -172,10 +172,10 @@ def ensure_rife_backend(cfg):
     model_dir.mkdir(parents=True, exist_ok=True)
     try:
         import skvideo.io  # noqa: F401
-        import moviepy.editor  # noqa: F401
     except ImportError:
         LOG.info("Memasang dependensi video RIFE tanpa mengubah Torch/NumPy...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video"], check=True)
+        import skvideo.io  # noqa: F401
     if not list(model_dir.rglob("*.pkl")):
         LOG.info("Mengunduh model pretrained RIFE resmi ke cache Google Drive...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown"], check=True)
