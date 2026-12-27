@@ -265,6 +265,51 @@ class RealESRGANBackend:
         return result
 
 
+class RealCUGANBackend:
+    """Real-CUGAN ncnn Vulkan/CPU command-line adapter."""
+    def __init__(self, settings, runtime):
+        cache = Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "realcugan"
+        cache.mkdir(parents=True, exist_ok=True)
+        candidates = list(cache.rglob("realcugan-ncnn-vulkan"))
+        if not candidates:
+            subprocess.run(["apt-get", "update", "-qq"], check=True)
+            subprocess.run(["apt-get", "install", "-y", "-qq", "unzip", "libvulkan1"], check=True)
+            archive = cache / "realcugan-linux.zip"
+            url = "https://github.com/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
+            run(["wget", "-q", "--show-progress", "-O", str(archive), url], "Mengunduh Real-CUGAN")
+            import zipfile
+            with zipfile.ZipFile(archive) as zf:
+                zf.extractall(cache)
+            archive.unlink(missing_ok=True)
+            candidates = list(cache.rglob("realcugan-ncnn-vulkan"))
+        if not candidates:
+            raise RuntimeError("Executable realcugan-ncnn-vulkan tidak ditemukan setelah ekstraksi.")
+        self.binary = candidates[0]
+        self.binary.chmod(self.binary.stat().st_mode | 0o111)
+        self.model_dir = self.binary.parent / "models-se"
+        if not self.model_dir.is_dir():
+            raise RuntimeError(f"Model Real-CUGAN models-se tidak ditemukan: {self.model_dir}")
+        self.scale = int(settings.get("scale", 2))
+        self.noise = int(settings.get("noise_level", 0))
+        self.tile = int(settings.get("tile", 0))
+        self.gpu = int(settings.get("gpu_id", -1))
+        self.temp = Path(tempfile.mkdtemp(prefix="realcugan_", dir="/content"))
+
+    def enhance(self, frame):
+        source = self.temp / "input.png"
+        target = self.temp / "output.png"
+        if not cv2.imwrite(str(source), frame):
+            raise RuntimeError("Gagal menulis frame sementara untuk Real-CUGAN.")
+        cmd = [str(self.binary), "-i", str(source), "-o", str(target), "-m", str(self.model_dir),
+               "-s", str(self.scale), "-n", str(self.noise), "-t", str(self.tile), "-g", str(self.gpu)]
+        run(cmd, "Real-CUGAN inference")
+        result = cv2.imread(str(target), cv2.IMREAD_COLOR)
+        target.unlink(missing_ok=True)
+        if result is None:
+            raise RuntimeError("Real-CUGAN tidak menghasilkan frame output.")
+        return result
+
+
 def postprocess(frame, settings):
     image = settings
     denoise = float(image.get("denoise_strength", 0))
@@ -313,6 +358,8 @@ def make_backend(cfg):
     backend = settings.get("backend", "realesrgan").lower()
     if backend == "realesrgan":
         return RealESRGANBackend(settings, cfg["processing"].get("device", "auto"))
+    if backend == "realcugan":
+        return RealCUGANBackend(settings, cfg.get("runtime", {}))
     raise ValueError(f"Backend AI tidak dikenal atau belum tersedia: {backend}")
 
 
