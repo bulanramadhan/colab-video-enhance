@@ -43,6 +43,16 @@ class JobStoreTests(unittest.TestCase):
         self.assertTrue(job_store.remove_queued(second))
         self.assertFalse(job_store.remove_queued(first))
 
+    def test_queued_jobs_get_unique_output_suffixes(self):
+        first = job_store.enqueue("same.mp4", ("same.mp4", {"output": {"suffix": "_enhanced"}}))
+        second = job_store.enqueue("same.mp4", ("same.mp4", {"output": {"suffix": "_enhanced"}}))
+        rows = {row["job_id"]: row for row in job_store.list_jobs()}
+        first_args = json.loads(rows[first]["args_json"])
+        second_args = json.loads(rows[second]["args_json"])
+        self.assertNotEqual(first_args[-1]["output"]["suffix"], second_args[-1]["output"]["suffix"])
+        self.assertIn(first, first_args[-1]["output"]["suffix"])
+        self.assertIn(second, second_args[-1]["output"]["suffix"])
+
     def test_pause_state_persists(self):
         self.assertFalse(job_store.is_queue_paused())
         job_store.set_queue_paused(True)
