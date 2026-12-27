@@ -275,6 +275,56 @@ class RealESRGANBackend:
         return result
 
 
+class Anime4KCPPBackend:
+    """Anime4KCPP v3 image processor, built once and cached on Google Drive."""
+    def __init__(self, settings, runtime):
+        cache = Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "anime4kcpp"
+        cached_bin = cache / "bin"
+        executable = next(iter(cached_bin.rglob("ac_cli")), None) if cached_bin.exists() else None
+        if executable is None:
+            subprocess.run(["apt-get", "update", "-qq"], check=True)
+            subprocess.run(["apt-get", "install", "-y", "-qq", "git", "cmake", "build-essential"], check=True)
+            source = Path("/content/Anime4KCPP")
+            build = Path("/content/Anime4KCPP-build")
+            if not (source / "CMakeLists.txt").is_file():
+                run(["git", "clone", "--depth", "1", "--branch", "v3.2.0",
+                     "https://github.com/TianZerL/Anime4KCPP.git", str(source)], "Mengambil source Anime4KCPP")
+            run(["cmake", "-S", str(source), "-B", str(build),
+                 "-DAC_CORE_WITH_OPENCL=OFF", "-DAC_CORE_WITH_CUDA=OFF",
+                 "-DAC_BUILD_CLI=ON", "-DAC_BUILD_GUI=OFF", "-DAC_BUILD_VIDEO=OFF",
+                 "-DCMAKE_BUILD_TYPE=Release"], "Mengonfigurasi Anime4KCPP")
+            run(["cmake", "--build", str(build), "--config", "Release", "-j2"], "Membangun Anime4KCPP")
+            build_bin = build / "bin"
+            if not build_bin.is_dir():
+                raise RuntimeError("Folder hasil build Anime4KCPP tidak ditemukan.")
+            shutil.copytree(build_bin, cached_bin, dirs_exist_ok=True)
+            executable = next(iter(cached_bin.rglob("ac_cli")), None)
+        if executable is None:
+            raise RuntimeError("Executable ac_cli Anime4KCPP tidak ditemukan.")
+        self.binary = executable
+        self.model = str(settings.get("model", "acnet-legacy-gan"))
+        self.processor = str(settings.get("processor", "cpu"))
+        self.device = int(settings.get("device_id", 0))
+        self.factor = float(settings.get("scale", 2))
+        self.threads = int(settings.get("threads", 2))
+        self.temp = Path(tempfile.mkdtemp(prefix="anime4kcpp_", dir="/content"))
+
+    def enhance(self, frame):
+        source = self.temp / "input.png"
+        target = self.temp / "output.png"
+        if not cv2.imwrite(str(source), frame):
+            raise RuntimeError("Gagal menulis frame sementara untuk Anime4KCPP.")
+        cmd = [str(self.binary), "-i", str(source), "-o", str(target),
+               "-m", self.model, "-p", self.processor, "-d", str(self.device),
+               "-f", str(self.factor), "-t", str(self.threads)]
+        run(cmd, "Anime4KCPP inference")
+        result = cv2.imread(str(target), cv2.IMREAD_COLOR)
+        target.unlink(missing_ok=True)
+        if result is None:
+            raise RuntimeError("Anime4KCPP tidak menghasilkan frame output.")
+        return result
+
+
 class RealCUGANBackend:
     """Real-CUGAN ncnn Vulkan/CPU command-line adapter."""
     def __init__(self, settings, runtime):
@@ -370,6 +420,8 @@ def make_backend(cfg):
         return RealESRGANBackend(settings, cfg["processing"].get("device", "auto"))
     if backend == "realcugan":
         return RealCUGANBackend(settings, cfg.get("runtime", {}))
+    if backend == "anime4kcpp":
+        return Anime4KCPPBackend(settings, cfg.get("runtime", {}))
     raise ValueError(f"Backend AI tidak dikenal atau belum tersedia: {backend}")
 
 
