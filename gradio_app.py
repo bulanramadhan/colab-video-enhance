@@ -333,6 +333,14 @@ def run_job(
                 if match:
                     progress = float(match.group(3))
                     eta = match.group(4)
+                if "Tahap RIFE dimulai" in line:
+                    progress = max(progress, 85.0)
+                    eta = "RIFE berjalan"
+                    status = "Interpolasi RIFE sedang berjalan..."
+                elif "Tahap RIFE selesai" in line:
+                    progress = max(progress, 97.0)
+                    eta = "Finalisasi"
+                    status = "Finalisasi audio/video..."
                 if STOP_REQUESTED.is_set():
                     status = "Permintaan Stop diterima..."
                 yield status, progress, eta, "\n".join(log_lines), None
@@ -465,9 +473,9 @@ def make_app():
         with gr.Row():
             width = gr.Dropdown([1280, 1920, 2560, 3840], value=1280, label="Lebar output")
             height = gr.Dropdown([720, 1080, 1440, 2160], value=720, label="Tinggi output")
-            fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output")
+            fps = gr.Dropdown([24, 25, 30, 48, 50, 60, 90, 120], value=30, label="FPS output / batas sampling")
         with gr.Row():
-            enable_upscale = gr.Checkbox(value=False, label="AI upscaling (Real-ESRGAN CUDA)")
+            enable_upscale = gr.Checkbox(value=False, label="AI upscaling (realesr-animevideov3 CUDA)")
             enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
             preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
         with gr.Accordion("Lanjutan", open=False):
