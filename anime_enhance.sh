@@ -91,9 +91,10 @@ PY
 
 # Token is converted to a temporary HTTP Authorization header locally.
 # The token is never placed in a remote URL, .git/config, or console output.
-python - "$WRAPPER_FILE" "$CONFIG_FILE" "$GITHUB_REPO" "$GITHUB_BRANCH" "$COLAB_REPO_DIR" "${GITHUB_TOKEN:-}" <<'PY'
-import base64, json, sys
-wrapper, config_path, repo, branch, repo_dir, token = sys.argv[1:]
+python - "$WRAPPER_FILE" "$CONFIG_FILE" "$GITHUB_REPO" "$GITHUB_BRANCH" "$COLAB_REPO_DIR" <<'PY'
+import base64, json, os, sys
+wrapper, config_path, repo, branch, repo_dir = sys.argv[1:]
+token = os.environ.get("GITHUB_TOKEN", "")
 with open(config_path, encoding="utf-8") as f: config = json.load(f)
 header = ""
 if token:
