@@ -670,8 +670,37 @@ def process_video(source, cfg):
     if output.exists() and not cfg["output"].get("overwrite", False):
         LOG.warning("Lewati karena output sudah ada dan overwrite=false: %s", output)
         return output
-    backend = make_backend(cfg)
-    LOG.info("Upscale backend: %s", cfg["upscale"].get("backend", "disabled") if backend else "disabled")
+    # Avoid running a costly super-resolution model when the requested output
+    # is no larger than the source image. In Fast mode (for example 1430x720
+    # -> 1280x720), Real-ESRGAN would create a much larger x4 image only for
+    # fit_frame() to downscale it again. Keep the normal resize/postprocess path.
+    upscale_settings = cfg.get("upscale", {})
+    upscale_backend_name = str(upscale_settings.get("backend", "realesrgan")).lower()
+    target = cfg["target"]
+    if upscale_settings.get("enabled", True) and upscale_backend_name == "realesrgan":
+        if target.get("preserve_aspect_ratio", True):
+            requested_scale = min(
+                int(target["width"]) / info["width"],
+                int(target["height"]) / info["height"],
+            )
+        else:
+            requested_scale = min(
+                int(target["width"]) / info["width"],
+                int(target["height"]) / info["height"],
+            )
+        if requested_scale <= 1.0:
+            LOG.info(
+                "AI upscaling dilewati: sumber %dx%d sudah memenuhi/melebihi area output %dx%d "
+                "(skala fit %.3fx). Menghindari inferensi x4 yang kemudian hanya dikecilkan.",
+                info["width"], info["height"], int(target["width"]), int(target["height"]),
+                requested_scale,
+            )
+            backend = None
+        else:
+            backend = make_backend(cfg)
+    else:
+        backend = make_backend(cfg)
+    LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     partial_output = output.with_name(output.stem + ".partial" + output.suffix)
     partial_output.unlink(missing_ok=True)
@@ -701,7 +730,6 @@ def process_video(source, cfg):
                 files = selected_files
             batch_output_dir = work / "upscaled"
             backend.enhance_files(files, batch_output_dir)
-        target = cfg["target"]
         previous_frame = None
         processing_started = time.perf_counter()
         last_report = processing_started
