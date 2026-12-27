@@ -256,7 +256,9 @@ def migrate_legacy_state(state: dict[str, Any]) -> None:
         now = time.time()
         job_id = uuid.uuid4().hex[:12]
         status_text = str(state.get("status", ""))
-        normalized = "completed" if float(state.get("progress", 0) or 0) >= 100 else "interrupted"
+        legacy_output = state.get("output")
+        normalized = ("completed" if float(state.get("progress", 0) or 0) >= 100
+                      and legacy_output and Path(legacy_output).is_file() else "interrupted")
         db.execute(
             """INSERT INTO jobs(job_id, source, args_json, status, progress, eta, logs, output,
                position, created_at, updated_at, completed_at)
