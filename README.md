@@ -66,9 +66,17 @@ Edit `config/default.json` or create a profile. Key settings:
 - `temporal.target_fps`: output frame rate, default 120. RIFE uses power-of-two neural interpolation internally, then resamples to the exact target FPS while preserving clip duration.\n- `temporal.half_precision`: use FP16 RIFE inference on supported CUDA GPUs.
 - `temporal.temporal_denoise_strength / temporal_consistency_strength`: confidence-gated motion-compensated temporal blending (0–1).
 - `output.*`: container, video codec, CRF, preset, audio and subtitle handling.
-- `processing.device`: Real-ESRGAN `auto`, `cuda` or `cpu`.
+- `processing.device`: Real-ESRGAN/RIFE `cuda` (default and required for the CUDA path), `auto` or `cpu`. The controller selects `cuda` automatically for Real-ESRGAN and RIFE. The worker prints the detected GPU/VRAM and stops before processing if CUDA was required but is unavailable; it will not silently fall back to slow CPU inference.
 
 Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learned deblurring model. Temporal stabilization is optical-flow-guided blending, not a neural temporal restoration model; scene-cut and fast-motion behavior still needs quality auditing.
+
+## GPU acceleration
+
+- The Termux controller creates a Colab **T4 GPU** session when it needs to create a new session. An already-existing Colab session is reused, so its runtime type must still be GPU.
+- Real-ESRGAN is configured to use **CUDA by default** with FP16 enabled where supported. Neural RIFE also uses the available CUDA device; when either is selected, the controller writes `processing.device=cuda`.
+- Before processing, the worker reports the PyTorch CUDA build, GPU model and VRAM. If CUDA is required but unavailable, the job fails immediately with instructions to switch Colab to a T4 GPU instead of continuing slowly on CPU.
+- Real-CUGAN uses **Vulkan**, not CUDA; Anime4KCPP is currently built in CPU mode. OpenCV frame filters and the current FFmpeg H.264/H.265 encoding stage are CPU-based. CUDA acceleration therefore applies to the AI inference stages, not every pipeline operation.
+- Runtime GPU verification still requires a real Colab T4 execution; code configuration alone cannot guarantee that the active Colab session has a GPU attached.
 
 ## Model/runtime notes
 
