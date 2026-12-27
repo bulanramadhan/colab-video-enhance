@@ -1,0 +1,36 @@
+{
+  "upscale": {
+    "enabled": true,
+    "backend": "realesrgan",
+    "model": "RealESRGAN_x4plus_anime_6B",
+    "scale": 4,
+    "tile": 192,
+    "tile_pad": 16,
+    "pre_pad": 0,
+    "half_precision": true
+  },
+  "image": {
+    "denoise_strength": 0.2,
+    "deblur_strength": 0.2,
+    "sharpen_strength": 0.3,
+    "detail_recovery": 0.35,
+    "line_art_strength": 0.2,
+    "brightness": 0,
+    "contrast": 1.0,
+    "saturation": 1.0,
+    "gamma": 1.0
+  },
+  "temporal": {
+    "interpolation_enabled": true,
+    "interpolation_backend": "rife",
+    "target_fps": 120
+  },
+  "output": {
+    "container": "mp4",
+    "video_codec": "libx265",
+    "crf": 17,
+    "preset": "slow",
+    "audio_mode": "copy",
+    "keep_subtitles": true
+  }
+}
