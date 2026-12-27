@@ -1,6 +1,6 @@
 # Anime Video Enhancement (Google Colab)
 
-Configurable anime-video enhancement pipeline controlled from Termux and executed on Google Colab. Google Drive stores source videos, outputs, editable profiles, logs, and model caches.
+Configurable anime-video enhancement pipeline controlled from Termux and executed on Google Colab. Google Drive uses one workspace at `My Drive/colab-projects/video-enhance`, with separate `source`, `output`, and `log` folders plus `profiles` and `models` caches.
 
 ## Architecture
 
@@ -36,15 +36,15 @@ Implementation and automated preflight tests are committed. The first full Colab
 
 1. Install the `colab` CLI used by your existing workflow and Python 3.
 2. Copy `.env.example` to `.env`. Fill `GITHUB_TOKEN` only if the repository is private.
-3. Put source videos in the configured Google Drive input folder.
-4. Run `bash anime_enhance.sh`.
+3. Put source videos in `My Drive/colab-projects/video-enhance/source`. The controller creates the workspace folders automatically.
+4. Run `bash anime_enhance.sh`. Default output is `My Drive/colab-projects/video-enhance/output`; logs are saved in `My Drive/colab-projects/video-enhance/log`.
 5. Select the input, output, optional local JSON config, and optional Drive profile name.
 
 For a private repository, use a fine-grained token restricted to this repository with **Contents: Read-only**. Keep `.env` private.
 
 ## Profiles
 
-The controller asks for a profile name stored in `DRIVE_PROFILE_DIR`. For example:
+The controller asks for a profile name stored in `DRIVE_PROFILE_DIR` (`My Drive/colab-projects/video-enhance/profiles`). For example:
 
 - `balanced` — Real-ESRGAN, restrained image filters, optical-flow interpolation.
 - `rife_120fps` — Real-ESRGAN with neural RIFE 120 FPS interpolation.
