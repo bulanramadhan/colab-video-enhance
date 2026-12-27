@@ -51,18 +51,22 @@ def load_config(args):
         with open(profile, encoding="utf-8") as f:
             config = deep_merge(config, json.load(f))
     if args.config_json:
-        runtime = json.loads(args.config_json)
-        profile_name = runtime.get("runtime", {}).get("profile")
+        runtime_config = json.loads(args.config_json)
+        profile_name = runtime_config.get("runtime", {}).get("profile")
+        config = deep_merge(config, runtime_config)
         if profile_name:
             profile_path = Path(profile_name).expanduser()
             if not profile_path.is_file():
-                profile_root = Path(runtime.get("runtime", {}).get("profile_dir", ""))
+                profile_root = Path(runtime_config.get("runtime", {}).get("profile_dir", ""))
                 profile_path = profile_root / (profile_name if str(profile_name).endswith(".json") else profile_name + ".json")
             if not profile_path.is_file():
                 raise FileNotFoundError(f"Profil tidak ditemukan: {profile_path}")
             with open(profile_path, encoding="utf-8") as f:
                 config = deep_merge(config, json.load(f))
-        config = deep_merge(config, runtime)
+            # The selected job's source/destination and Drive service paths always win.
+            config.setdefault("input", {})["path"] = runtime_config.get("input", {}).get("path", "")
+            config.setdefault("output", {})["directory"] = runtime_config.get("output", {}).get("directory", "")
+            config["runtime"] = deep_merge(config.get("runtime", {}), runtime_config.get("runtime", {}))
     return config
 
 
@@ -273,7 +277,7 @@ class RealCUGANBackend:
         candidates = list(cache.rglob("realcugan-ncnn-vulkan"))
         if not candidates:
             subprocess.run(["apt-get", "update", "-qq"], check=True)
-            subprocess.run(["apt-get", "install", "-y", "-qq", "unzip", "libvulkan1"], check=True)
+            subprocess.run(["apt-get", "install", "-y", "-qq", "unzip", "libvulkan1", "libgomp1"], check=True)
             archive = cache / "realcugan-linux.zip"
             url = "https://github.com/nihui/realcugan-ncnn-vulkan/releases/download/20220728/realcugan-ncnn-vulkan-20220728-ubuntu.zip"
             run(["wget", "-q", "--show-progress", "-O", str(archive), url], "Mengunduh Real-CUGAN")
@@ -487,6 +491,8 @@ def process_video(source, cfg):
             run(cmd, "Menyusun video dan mempertahankan audio")
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
+        if backend is not None and hasattr(backend, "temp"):
+            shutil.rmtree(backend.temp, ignore_errors=True)
         if cfg["processing"].get("keep_temp"):
             LOG.info("Temporary frames disimpan: %s", work)
         else:
