@@ -107,22 +107,84 @@ CONFIG_PATH="${CONFIG_OVERRIDE:-$SCRIPT_DIR/$DEFAULT_CONFIG}"
 read -r -p "Nama profil Drive (kosong = tanpa profil): " PROFILE_NAME
 
 python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" "$DRIVE_LOG_DIR" "$DRIVE_PROFILE_DIR" "$DRIVE_MODEL_DIR" "$PROFILE_NAME" <<'PY'
-import json, sys
+import json, re, sys
 out, cfg, source, dest, log_dir, profile_dir, model_dir, profile = sys.argv[1:]
 with open(cfg, encoding="utf-8") as f: data = json.load(f)
+
+def choose(label, options, default):
+    print("\\n" + label)
+    for key, description in options:
+        print(f"  {key}) {description}")
+    while True:
+        value = input(f"Pilih [{default}]: ").strip() or default
+        if value in dict(options):
+            return value
+        print("Pilihan tidak valid.")
+
+def number(label, default, allowed):
+    while True:
+        value = input(f"{label} [{default}]: ").strip() or str(default)
+        if value in allowed:
+            return value
+        print("Pilihan tidak valid: " + ", ".join(allowed))
+
+print("\\n========== KONFIGURASI ENHANCEMENT ==========")
+mode = choose("Mode kualitas:", [
+    ("1", "Cepat - proses lebih ringan"),
+    ("2", "Seimbang - rekomendasi"),
+    ("3", "Kualitas tinggi - proses lebih lama"),
+    ("4", "Kustom - atur parameter utama sendiri"),
+], "2")
+if mode == "1":
+    data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=2, tile=256, half_precision=True)
+    data["target"].update(width=1280, height=720, fps=30)
+    data["temporal"]["interpolation_enabled"] = False
+    data["output"].update(video_codec="libx264", crf=20, preset="veryfast")
+elif mode == "2":
+    data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
+    data["target"].update(width=1920, height=1080, fps=60)
+    data["temporal"]["interpolation_enabled"] = True
+    data["temporal"].update(interpolation_backend="ffmpeg_minterpolate", target_fps=60)
+    data["output"].update(video_codec="libx264", crf=18, preset="medium")
+elif mode == "3":
+    data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
+    data["target"].update(width=3840, height=2160, fps=60)
+    data["temporal"]["interpolation_enabled"] = True
+    data["temporal"].update(interpolation_backend="ffmpeg_minterpolate", target_fps=60)
+    data["output"].update(video_codec="libx265", crf=16, preset="slow")
+else:
+    data["target"]["width"] = int(number("Lebar output", data["target"]["width"], ["1280", "1920", "2560", "3840"]))
+    data["target"]["height"] = int(number("Tinggi output", data["target"]["height"], ["720", "1080", "1440", "2160"]))
+    data["upscale"]["scale"] = int(number("Faktor upscale", data["upscale"]["scale"], ["2", "3", "4"]))
+    fps = int(number("FPS output", data["target"]["fps"], ["24", "30", "48", "60", "90", "120"]))
+    data["target"]["fps"] = fps
+    data["temporal"]["target_fps"] = fps
+    data["temporal"]["interpolation_enabled"] = choose("Interpolasi frame:", [("1", "Aktif"), ("2", "Nonaktif")], "1") == "1"
+    data["output"]["video_codec"] = choose("Codec video:", [("1", "H.264 - kompatibilitas tinggi"), ("2", "H.265 - ukuran lebih kecil")], "1")
+    data["output"]["video_codec"] = "libx264" if data["output"]["video_codec"] == "1" else "libx265"
+    data["output"]["crf"] = int(number("CRF (lebih kecil = kualitas lebih tinggi)", data["output"]["crf"], ["16", "18", "20", "22", "24"]))
+    data["output"]["preset"] = choose("Kecepatan encoding:", [("1", "veryfast"), ("2", "medium"), ("3", "slow")], "2")
+    data["output"]["preset"] = {"1": "veryfast", "2": "medium", "3": "slow"}[data["output"]["preset"]]
+
 data.setdefault("input", {})["path"] = source
 data.setdefault("output", {})["directory"] = dest
 runtime = data.setdefault("runtime", {})
-runtime["log_dir"] = log_dir
-runtime["profile_dir"] = profile_dir
-runtime["model_dir"] = model_dir
+runtime.update(log_dir=log_dir, profile_dir=profile_dir, model_dir=model_dir)
 if profile.strip():
-    import re
     if not re.fullmatch(r"[A-Za-z0-9_.-]+", profile.strip()) or profile.strip() in (".", ".."):
         raise SystemExit("Nama profil hanya boleh berisi huruf, angka, titik, garis bawah, dan tanda hubung.")
     runtime["profile"] = profile.strip()
-with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
-print("[OK] Konfigurasi proses disiapkan.")
+
+print("\\n========== RINGKASAN ==========")
+print(f"Mode: {['', 'Cepat', 'Seimbang', 'Kualitas tinggi', 'Kustom'][int(mode)]}")
+print(f"Output: {data['target']['width']}x{data['target']['height']} @ {data['target']['fps']} FPS")
+print(f"Upscale: {data['upscale']['backend']} x{data['upscale']['scale']} | Model: {data['upscale']['model']}")
+print(f"Interpolasi: {'Aktif' if data['temporal']['interpolation_enabled'] else 'Nonaktif'}")
+print(f"Encoding: {data['output']['video_codec']} | CRF {data['output']['crf']} | preset {data['output']['preset']}")
+if input("Mulai enhancement dengan konfigurasi ini? [y/N]: ").strip().lower() not in ("y", "ya"):
+    raise SystemExit("Dibatalkan pengguna; tidak ada proses enhancement yang dimulai.")
+with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False, indent=2)
+print("[OK] Konfigurasi disimpan untuk proses ini.")
 PY
 
 # Token is converted to a temporary HTTP Authorization header locally.
