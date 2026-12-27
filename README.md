@@ -77,6 +77,7 @@ Edit `config/default.json` or create a profile. Key settings:
 - `target.preserve_aspect_ratio`: retain the entire source image; no crop.
 - `upscale.backend`: `realesrgan`, `realcugan` or `anime4kcpp` (Anime4KCPP v3.2 CNN model, not the original GLSL shader chain).
 - `upscale.model`: `realesr-animevideov3` is the Gradio branch's compact anime-video model.
+- When the output canvas exactly matches the source dimensions, the Gradio worker still runs `realesr-animevideov3` as a restoration pass and downsamples its internal super-resolved frame back to the native output size. It skips AI only when the source already fits a different, non-enlarging output canvas. The model is designed as a lighter/faster anime-video alternative to larger RRDB networks; actual speed and visual quality depend on source content, GPU, and settings and must be benchmarked on a sample.
 - `upscale.scale`, `batch_size`, `half_precision`: AI scale and batched FP16 controls.
 - `image.*_strength`: denoise, deblur-like unsharp masking, sharpening, detail recovery and line-art enhancement (0–1).
 - `temporal.interpolation_backend`: `ffmpeg_minterpolate` or `rife`.
