@@ -29,7 +29,8 @@ Implementation and automated preflight tests are committed. The first full Colab
 
 | Feature | Implementation | Runtime status |
 |---|---|---|
-| Termux controller, Colab session lifecycle and Drive mount check | Implemented | Needs first end-to-end run |\n| SQLite job database with Drive online backups | Implemented; local DB is authoritative, Drive stores consistent backups | Needs Colab runtime verification |\n| Persistent job queue | Implemented; FIFO, reorder, pause-after-current, resume, remove queued item, retry failed/interrupted item | Needs UI/runtime verification |
+| Termux controller, Colab session lifecycle and Drive mount check | Implemented | Needs first end-to-end run |
+| SQLite job database with Drive online backups | Implemented; local DB is authoritative, Drive stores consistent backups | Needs Colab runtime verification |\n| Persistent job queue | Implemented; FIFO, reorder, pause-after-current, resume, remove queued item, retry failed/interrupted item | Needs UI/runtime verification |
 | Private GitHub clone and fast-forward update | Implemented; token is not put in remote URL or Git config | Needs private-repo verification |
 | Custom JSON config and named Drive profiles | Implemented; profile values override base config while job paths remain protected | Needs run verification |
 | 1080p target and aspect-ratio preservation without crop | Implemented; letterbox/pillarbox when aspect ratios differ | Needs visual audit |
@@ -43,7 +44,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Audio/metadata/chapter preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg with partial-file validation and atomic finalization | Codec/container matrix needs verification |
 | Legacy Anime4K GLSL shader playback | Not part of this file-based enhancement worker; Anime4KCPP v3 CNN upscaling is implemented | Separate mpv/plugin workflow, not a pending video-worker feature |
 | Learned temporal restoration network | Not included; motion-compensated temporal denoise/consistency is implemented | Optional advanced model outside the current feature scope |
-| Automated worker preflight tests | 11 unit tests plus `py_compile` run before Gradio starts | Added; Colab execution pending |
+| Automated preflight tests | 11 worker tests plus 5 SQLite queue tests, with `py_compile` before Gradio starts | Added; Colab execution pending |
 | Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
