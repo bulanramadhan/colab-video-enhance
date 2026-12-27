@@ -112,7 +112,7 @@ def apply_preset(preset: str):
 def apply_profile_to_controls(name: str, preset: str):
     """Load a profile into visible controls; later user edits remain authoritative."""
     if not name or name == "(Tanpa profil)":
-        values = (*preset_values(preset), 20, 2, True)
+        values = (*preset_values(preset), 20, 2, True, True)
         notice = "Tanpa profil. Menggunakan preset dan nilai web yang terlihat."
         return (*values, notice)
     config = deep_merge(load_default_config(), load_profile(name))
