@@ -9,7 +9,9 @@ Customizable anime-video enhancement pipeline controlled from Termux and execute
 - **GitHub source**: this repository is cloned or fast-forward updated on the Colab runtime. Public repositories need no token; private repositories use a fine-grained read-only token supplied through local .env.
 - **Google Drive**: source and output files remain on Drive; temporary frames are stored under /content to reduce Drive I/O.
 
-## Current implementation status\n\nCode is committed, but no Colab end-to-end run has been performed yet. 'Implemented' means code is present, not runtime-verified.
+## Current implementation status
+
+Code is committed, but no Colab end-to-end run has been performed yet. 'Implemented' means code is present, not runtime-verified.
 
 | Area | Status |
 |---|---|
@@ -19,9 +21,12 @@ Customizable anime-video enhancement pipeline controlled from Termux and execute
 | Safe repository update (clean worktree, fast-forward only) | Implemented |
 | Custom JSON settings and profiles | Implemented |
 | Input video probing and validation | Implemented |
-| FFmpeg frame extraction / audio preservation / output mux | Implemented |\n| Configurable deblur, denoise, sharpening, line-art and color adjustments | Implemented (OpenCV filters) |\n| Motion-compensated interpolation to custom FPS (including 120 FPS) | Implemented via FFmpeg minterpolate (optical flow, not neural AI) |
+| FFmpeg frame extraction / audio preservation / output mux | Implemented |
+| Configurable deblur, denoise, sharpening, line-art and color adjustments | Implemented (OpenCV filters) |
+| Motion-compensated interpolation to custom FPS (including 120 FPS) | Implemented via FFmpeg minterpolate (optical flow, not neural AI) |
 | AI model backend integration | Scaffolded; backend selection is explicit and must be installed/verified |
-| Real-CUGAN and Anime4K backends | Pending integration |\n| Real-ESRGAN runtime dependency installation and Colab compatibility | Pending verification |
+| Real-CUGAN and Anime4K backends | Pending integration |
+| Real-ESRGAN runtime dependency installation and Colab compatibility | Pending verification |
 | Neural RIFE interpolation and temporal consistency/denoise | Pending |
 | End-to-end quality audit on representative anime samples | Pending |
 
