@@ -152,27 +152,103 @@ def refresh_profile_choices():
     return gr.update(choices=choices, value="(Tanpa profil)")
 
 
-def preview_video(filename: str):
-    if not filename:
-        raise gr.Error("Pilih video dari folder source terlebih dahulu.")
-    source = (SOURCE_DIR / Path(filename).name).resolve()
-    if source.parent != SOURCE_DIR.resolve() or not source.is_file():
-        raise gr.Error("File sumber tidak ditemukan atau nama file tidak valid.")
+def preview_video(
+    filename, preset, profile_name, width, height, fps, enable_upscale,
+    enable_interpolation, denoise, sharpen, detail, line_art,
+    temporal_denoise, temporal_consistency, codec, crf, batch_size,
+    fp16, preserve_aspect,
+):
+    """Render a real five-second enhancement preview with current web settings."""
+    global ACTIVE_PROCESS
+    if not JOB_LOCK.acquire(blocking=False):
+        yield None, "Job lain sedang berjalan; preview menunggu job selesai.", ""
+        return
+    STOP_REQUESTED.clear()
+    preview_work = Path(tempfile.mkdtemp(prefix="anime-preview-", dir="/content"))
+    preview_input = preview_work / "preview-input.mp4"
     preview_dir = OUTPUT_DIR / ".previews"
     preview_dir.mkdir(parents=True, exist_ok=True)
-    preview_path = preview_dir / f"preview-{time.time_ns()}.mp4"
-    command = [
-        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-        "-ss", "0", "-i", str(source), "-t", "5", "-an",
-        "-vf", "scale='min(960,iw)':-2",
-        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "30",
-        "-movflags", "+faststart", str(preview_path),
-    ]
-    result = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    if result.returncode or not preview_path.is_file():
-        raise gr.Error("Gagal membuat preview 5 detik: " + result.stdout[-1200:])
-    log(f"Preview dibuat: {source.name} (5 detik)")
-    return str(preview_path), f"Preview 5 detik siap: {source.name}"
+    preview_output = preview_dir / "preview-input_preview.mp4"
+    log_path = LOG_DIR / f"preview-{time.strftime('%Y%m%d-%H%M%S')}.log"
+    log_lines: deque[str] = deque(maxlen=250)
+    try:
+        if not filename:
+            raise gr.Error("Pilih video dari folder source terlebih dahulu.")
+        config, source = build_job_config(
+            filename, preset, profile_name, width, height, fps,
+            enable_upscale, enable_interpolation, denoise, sharpen,
+            detail, line_art, temporal_denoise, temporal_consistency,
+            codec, crf, batch_size, fp16, preserve_aspect,
+        )
+        source = source.resolve()
+        if source.parent != SOURCE_DIR.resolve() or not source.is_file():
+            raise gr.Error("File sumber tidak ditemukan atau nama file tidak valid.")
+        log(f"Membuat preview enhancement 5 detik: {source.name}")
+        cut_command = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(source), "-t", "5", "-map", "0:v:0", "-an",
+            "-c:v", "h264_nvenc", "-preset", "p2", "-rc", "vbr",
+            "-cq", "24", "-b:v", "0", "-pix_fmt", "yuv420p",
+            str(preview_input),
+        ]
+        cut_result = subprocess.run(
+            cut_command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        )
+        if cut_result.returncode or not preview_input.is_file():
+            raise gr.Error("Gagal membuat klip preview 5 detik: " + cut_result.stdout[-1200:])
+
+        config["input"]["path"] = str(preview_input)
+        config["output"].update(
+            directory=str(preview_dir),
+            suffix="_preview",
+            container="mp4",
+            overwrite=True,
+            keep_subtitles=False,
+        )
+        preview_output.unlink(missing_ok=True)
+        worker_command = [
+            sys.executable, "-u", str(WORKER),
+            "--config-json", json.dumps(config, ensure_ascii=False),
+        ]
+        with log_path.open("a", encoding="utf-8", buffering=1) as log_file:
+            process = subprocess.Popen(
+                worker_command, cwd=str(REPO_DIR), stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                errors="replace", bufsize=1, start_new_session=True,
+            )
+            with STATE_LOCK:
+                ACTIVE_PROCESS = process
+            assert process.stdout is not None
+            for raw_line in process.stdout:
+                line = raw_line.rstrip()
+                print(line, flush=True)
+                log_file.write(line + "\n")
+                log_lines.append(line)
+                yield None, "Sedang memproses preview 5 detik...", "\n".join(log_lines)
+            return_code = process.wait()
+            with STATE_LOCK:
+                ACTIVE_PROCESS = None
+        if STOP_REQUESTED.is_set():
+            yield None, "Preview dihentikan.", "\n".join(log_lines)
+            return
+        if return_code != 0:
+            yield None, f"Preview gagal (exit {return_code}).", "\n".join(log_lines)
+            return
+        if not preview_output.is_file():
+            yield None, "Worker selesai tetapi file preview tidak ditemukan.", "\n".join(log_lines)
+            return
+        log(f"Preview enhancement siap: {preview_output}")
+        yield str(preview_output), "Preview hasil enhancement (5 detik) siap.", "\n".join(log_lines)
+    except Exception as exc:
+        message = f"Preview ERROR: {type(exc).__name__}: {exc}"
+        log(message)
+        log_lines.append(message)
+        yield None, message, "\n".join(log_lines)
+    finally:
+        with STATE_LOCK:
+            ACTIVE_PROCESS = None
+        shutil.rmtree(preview_work, ignore_errors=True)
+        JOB_LOCK.release()
 
 
 def build_job_config(
@@ -449,9 +525,10 @@ def make_app():
             )
             refresh_videos = gr.Button("Refresh", scale=1)
         with gr.Row():
-            preview_button = gr.Button("Pratinjau 5 detik", variant="secondary")
+            preview_button = gr.Button("Pratinjau hasil 5 detik", variant="secondary")
             preview_status = gr.Textbox(label="Status preview", interactive=False)
-        preview = gr.Video(label="Preview (5 detik)", interactive=False)
+        preview = gr.Video(label="Preview hasil enhancement (5 detik)", interactive=False)
+        preview_logs = gr.Textbox(label="Log preview", lines=8, max_lines=16, interactive=False)
 
         gr.Markdown("## Pengaturan")
         with gr.Row():
@@ -522,7 +599,16 @@ def make_app():
         )
         refresh_profile_button = gr.Button(visible=False)
         refresh_profile_button.click(refresh_profile_choices, outputs=profile)
-        preview_button.click(preview_video, inputs=video, outputs=[preview, preview_status])
+        preview_button.click(
+            preview_video,
+            inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                    enable_interpolation, denoise, sharpen, detail, line_art,
+                    temporal_denoise, temporal_consistency, codec, crf,
+                    batch_size, fp16, preserve_aspect],
+            outputs=[preview, preview_status, preview_logs],
+            concurrency_limit=1,
+            concurrency_id="enhancement-job",
+        )
         preset.change(
             apply_preset,
             inputs=preset,
