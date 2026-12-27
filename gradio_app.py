@@ -430,7 +430,11 @@ def _run_job_background(
                 raise ValueError("File sumber antrean tidak ditemukan di folder source.")
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
-        output_path = OUTPUT_DIR / f"{source.stem}_enhanced.mp4"
+        output_config = config.get("output", {})
+        output_suffix = str(output_config.get("suffix", "_enhanced"))
+        output_container = str(output_config.get("container", "mp4")).lstrip(".")
+        output_directory = Path(output_config.get("directory", str(OUTPUT_DIR)))
+        output_path = output_directory / f"{source.stem}{output_suffix}.{output_container}"
         log_path = LOG_DIR / f"gradio-{time.strftime('%Y%m%d-%H%M%S')}.log"
         command = [
             sys.executable, "-u", str(WORKER),
