@@ -364,7 +364,7 @@ class RealCUGANBackend:
         self.scale = int(settings.get("scale", 2))
         self.noise = int(settings.get("noise_level", 0))
         self.tile = int(settings.get("tile", 0))
-        self.gpu = int(settings.get("gpu_id", -1))
+        self.gpu = int(settings.get("gpu_id", 0))
         self.temp = Path(tempfile.mkdtemp(prefix="realcugan_", dir="/content"))
 
     def enhance(self, frame):
@@ -479,16 +479,19 @@ def process_video(source, cfg):
         raise RuntimeError(f"Backend interpolasi tidak dikenal: {interpolation_backend}")
     if interpolation and interpolation_backend == "rife" and abs(target_fps - round(target_fps)) > 0.001:
         raise ValueError("Backend RIFE memerlukan target_fps berupa bilangan bulat.")
-    backend = make_backend(cfg)
-    LOG.info("Upscale backend: %s", cfg["upscale"].get("backend", "disabled") if backend else "disabled")
-    LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     out_dir = Path(cfg["output"].get("directory") or source.parent)
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = cfg["output"].get("suffix", "_enhanced")
     container = cfg["output"].get("container", "mp4")
     output = out_dir / f"{source.stem}{suffix}.{container}"
     if output.exists() and not cfg["output"].get("overwrite", False):
-        raise FileExistsError(f"Output sudah ada (overwrite=false): {output}")
+        LOG.warning("Lewati karena output sudah ada dan overwrite=false: %s", output)
+        return output
+    backend = make_backend(cfg)
+    LOG.info("Upscale backend: %s", cfg["upscale"].get("backend", "disabled") if backend else "disabled")
+    LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
+    partial_output = output.with_name(output.stem + ".partial" + output.suffix)
+    partial_output.unlink(missing_ok=True)
     work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
     try:
         frames_in, frames_out = work / "input", work / "output"
@@ -575,17 +578,17 @@ def process_video(source, cfg):
             except Exception:
                 pass
             run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo))
-            mux = ["ffmpeg", "-hide_banner", overwrite_flag, "-i", str(interpolated), "-i", str(source),
+            mux = ["ffmpeg", "-hide_banner", "-y", "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"]
             mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
                 mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
-            mux += ["-shortest"] + faststart_args + [str(output)]
+            mux += ["-shortest"] + faststart_args + [str(partial_output)]
             run(mux, "Mux hasil RIFE dengan audio/subtitle asli")
             LOG.info("Interpolasi neural RIFE: %.3f -> %.3f FPS", fps, target_fps)
         else:
-            cmd = ["ffmpeg", "-hide_banner", overwrite_flag, "-framerate", f"{fps:.8f}",
+            cmd = ["ffmpeg", "-hide_banner", "-y", "-framerate", f"{fps:.8f}",
                    "-i", str(frames_out / "%08d.png"), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"]
             if interpolation and target_fps > fps + 0.01:
@@ -598,10 +601,20 @@ def process_video(source, cfg):
             cmd += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
             cmd += audio_args + subtitle_args + ["-shortest"] + faststart_args + [str(output)]
             run(cmd, "Menyusun video dan mempertahankan audio")
+        if not partial_output.is_file() or partial_output.stat().st_size < 1024:
+            raise RuntimeError("File output sementara tidak terbentuk atau ukurannya tidak valid.")
+        check = probe(partial_output)
+        if check["width"] != int(cfg["target"]["width"]) or check["height"] != int(cfg["target"]["height"]):
+            raise RuntimeError(f"Resolusi output tidak sesuai target: {check['width']}x{check['height']}")
+        if cfg["temporal"].get("interpolation_enabled") and target_fps > fps + 0.01 and check["fps"] < target_fps * 0.98:
+            raise RuntimeError(f"FPS output tidak mencapai target: {check['fps']:.3f} < {target_fps:.3f}")
+        os.replace(partial_output, output)
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
         if backend is not None and hasattr(backend, "temp"):
             shutil.rmtree(backend.temp, ignore_errors=True)
+        if partial_output.exists():
+            partial_output.unlink(missing_ok=True)
         if cfg["processing"].get("keep_temp"):
             LOG.info("Temporary frames disimpan: %s", work)
         else:
