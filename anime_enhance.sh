@@ -131,8 +131,11 @@ if os.path.isdir(os.path.join(dest, ".git")):
                     os.remove(os.path.join(root, name))
                 except FileNotFoundError:
                     pass
+    # Gradio creates its own TLS certificate/cache under .gradio at runtime.
+    # Keep that directory intact and exclude it from the source-dirty check.
     dirty = subprocess.check_output(
-        ["git", "-C", dest, "status", "--porcelain", "--untracked-files=all"],
+        ["git", "-C", dest, "status", "--porcelain", "--untracked-files=all",
+         "--", ".", ":(exclude).gradio/**"],
         text=True
     ).strip()
     if dirty:
