@@ -796,16 +796,26 @@ def read_raw_bgr_frame(stream, width, height):
 
 
 def process_video_pipe(source, cfg, info, backend, output, partial_output):
-    """Decode/encode raw frames through FFmpeg pipes without PNG frame folders."""
+    """Decode/encode raw frames through FFmpeg pipes, including optional RIFE."""
     target = cfg["target"]
     temporal = cfg["temporal"]
     source_fps = info["fps"] or 24.0
     requested_fps = float(temporal.get("target_fps", target.get("fps", source_fps)))
+    interpolation = bool(temporal.get("interpolation_enabled"))
+    interpolation_backend = str(temporal.get("interpolation_backend", "rife")).lower()
+    use_rife = (
+        interpolation and interpolation_backend == "rife"
+        and requested_fps > source_fps + 0.01
+    )
+    use_minterpolate = (
+        interpolation and interpolation_backend == "ffmpeg_minterpolate"
+        and requested_fps > source_fps + 0.01
+    )
+
     decode_fps = source_fps
     input_filter = []
-    # When the requested output FPS is lower, drop frames before AI inference.
-    # This reduces both the number of model calls and the video-processing time.
-    if requested_fps > 0 and requested_fps < source_fps - 0.01:
+    # Downsample before AI inference when no temporal interpolation is needed.
+    if not use_rife and not use_minterpolate and 0 < requested_fps < source_fps - 0.01:
         decode_fps = requested_fps
         input_filter = ["-vf", f"fps={decode_fps:g}"]
         LOG.info(
@@ -845,39 +855,69 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
             "-c:s", "mov_text" if output.suffix.lower() in (".mp4", ".mov") else "copy",
         ]
     faststart_args = ["-movflags", "+faststart"] if output.suffix.lower() == ".mp4" else []
+
+    rife_work = Path(tempfile.mkdtemp(prefix="anime-rife-pipe_", dir="/content")) if use_rife else None
+    intermediate = rife_work / "pre_rife.mp4" if rife_work else None
+    interpolated = rife_work / "rife_interpolated.mp4" if rife_work else None
+
     output_command = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-f", "rawvideo", "-pixel_format", "bgr24",
         "-video_size", f"{target_width}x{target_height}",
         "-framerate", f"{decode_fps:.8f}", "-i", "pipe:0",
-        "-i", str(source), "-map", "0:v:0", "-map", "1:a?",
-        "-map_metadata", "1", "-map_chapters", "1",
     ]
-    output_command += subtitle_args + encode_args + audio_args + faststart_args
-    output_command.append(str(partial_output))
+    if use_rife:
+        # RIFE consumes an NVENC intermediate; original audio/subtitles are
+        # muxed only after interpolation, avoiding an unnecessary PNG sequence.
+        output_command += [
+            "-an", "-c:v", "h264_nvenc", "-preset", "p2", "-rc", "vbr",
+            "-cq", "10", "-b:v", "0", "-pix_fmt", "yuv420p",
+            str(intermediate),
+        ]
+    else:
+        output_command += [
+            "-i", str(source), "-map", "0:v:0", "-map", "1:a?",
+            "-map_metadata", "1", "-map_chapters", "1",
+        ]
+        if use_minterpolate:
+            output_command += [
+                "-vf",
+                f"minterpolate=fps={requested_fps:g}:mi_mode=mci:"
+                "mc_mode=aobmc:me_mode=bidir:vsbmc=1",
+            ]
+        output_command += subtitle_args + encode_args + audio_args + faststart_args
+        output_command.append(str(partial_output))
 
+    pipeline_mode = "RIFE via pipe" if use_rife else (
+        "FFmpeg minterpolate via pipe" if use_minterpolate else "direct NVENC pipe"
+    )
     LOG.info(
-        "Pipeline FFmpeg pipe aktif | decode=%dx%d | output=%dx%d | batch=%d | AI=%s",
-        width, height, target_width, target_height, frame_batch_size,
-        "realesr-animevideov3" if backend else "non-AI",
+        "Pipeline FFmpeg pipe aktif (%s) | decode=%dx%d | output=%dx%d | "
+        "batch=%d | AI=%s",
+        pipeline_mode, width, height, target_width, target_height,
+        frame_batch_size, "realesr-animevideov3" if backend else "non-AI",
     )
     started = time.perf_counter()
     processing_started = started
     stage_times = {
         "ai_inference": 0.0, "resize": 0.0, "filters": 0.0,
         "temporal": 0.0, "frame_pipe_io": 0.0,
+        "ffmpeg_decode": 0.0, "ffmpeg_encode_mux": 0.0, "rife": 0.0,
     }
     processed = 0
+    last_report = 0
     previous_frame = None
     input_error_file = tempfile.TemporaryFile()
     output_error_file = tempfile.TemporaryFile()
     decoder = None
     encoder = None
     try:
+        decoder_started = time.perf_counter()
         decoder = subprocess.Popen(
             input_command, stdout=subprocess.PIPE, stderr=input_error_file,
             bufsize=frame_bytes,
         )
+        encoder_started = time.perf_counter()
         encoder = subprocess.Popen(
             output_command, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
             stderr=output_error_file, bufsize=frame_bytes,
@@ -922,7 +962,7 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
                 stage_times["frame_pipe_io"] += time.perf_counter() - pipe_started
                 processed += 1
 
-            if processed == len(frames) or processed % max(5, frame_batch_size) < len(frames):
+            if processed - last_report >= max(5, frame_batch_size) or eof:
                 elapsed = time.perf_counter() - processing_started
                 rate = processed / elapsed if elapsed > 0 else 0.0
                 remaining = max(0, estimated_frames - processed) / rate if rate > 0 else 0.0
@@ -932,10 +972,13 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
                     min(100.0, processed * 100 / estimated_frames), rate,
                     time.strftime("%H:%M:%S", time.gmtime(remaining)),
                 )
+                last_report = processed
 
         encoder.stdin.close()
         encoder_code = encoder.wait()
+        stage_times["ffmpeg_encode_mux"] += time.perf_counter() - encoder_started
         decoder_code = decoder.wait()
+        stage_times["ffmpeg_decode"] += time.perf_counter() - decoder_started
         input_error_file.seek(0)
         output_error_file.seek(0)
         input_error = input_error_file.read().decode("utf-8", "replace").strip()
@@ -943,26 +986,85 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
         if decoder_code:
             raise RuntimeError("FFmpeg decode gagal: " + input_error[-2000:])
         if encoder_code:
-            raise RuntimeError("FFmpeg NVENC encode/mux gagal: " + output_error[-2000:])
+            raise RuntimeError("FFmpeg pipe encode gagal: " + output_error[-2000:])
         if processed == 0:
             raise RuntimeError("FFmpeg pipe tidak menghasilkan frame.")
+
+        if use_rife:
+            runtime = cfg.get("runtime", {})
+            rife_repo = Path(runtime.get("rife_repo_dir", "/content/ECCV2022-RIFE"))
+            rife_model = Path(runtime.get(
+                "rife_model_dir",
+                str(Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "RIFE"),
+            ))
+            runner = rife_work / "rife_runner.py"
+            runner.write_text(
+                "import runpy, sys, os, numpy as np, torch\n"
+                "if os.environ.get('ANIME_RIFE_FORCE_CPU') == '1': torch.cuda.is_available = lambda: False\n"
+                "for n, v in {'float': float, 'int': int, 'bool': bool, 'complex': complex, 'object': object, 'str': str}.items():\n"
+                "    if not hasattr(np, n): setattr(np, n, v)\n"
+                "_torch_load = torch.load\n"
+                "def _trusted_checkpoint_load(*a, **kw):\n"
+                "    kw.setdefault('weights_only', False)\n"
+                "    return _torch_load(*a, **kw)\n"
+                "torch.load = _trusted_checkpoint_load\n"
+                "sys.argv = [sys.argv[1]] + sys.argv[2:]\n"
+                "runpy.run_path(sys.argv[0], run_name='__main__')\n",
+                encoding="utf-8",
+            )
+            rife_exp, rife_native_fps = rife_interpolation_plan(source_fps, requested_fps)
+            rife_command = [
+                sys.executable, str(runner), str(rife_repo / "inference_video.py"),
+                "--video", str(intermediate), "--output", str(interpolated),
+                "--fps", str(rife_native_fps), "--exp", str(rife_exp),
+                "--model", str(rife_model),
+            ]
+            try:
+                import torch
+                if bool(temporal.get("half_precision", True)) and torch.cuda.is_available():
+                    rife_command.append("--fp16")
+            except Exception:
+                pass
+            rife_env = os.environ.copy()
+            if cfg.get("processing", {}).get("device", "auto") == "cpu":
+                rife_env["ANIME_RIFE_FORCE_CPU"] = "1"
+            rife_started = time.perf_counter()
+            run(rife_command, "Interpolasi neural RIFE", cwd=str(rife_repo), env=rife_env, stream=True)
+            stage_times["rife"] += time.perf_counter() - rife_started
+
+            mux_command = [
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(interpolated), "-i", str(source),
+                "-map", "0:v:0", "-map", "1:a?",
+                "-map_metadata", "1", "-map_chapters", "1",
+                "-vf", f"fps={requested_fps:g}",
+            ]
+            mux_command += encode_args + audio_args + subtitle_args + faststart_args
+            mux_command.append(str(partial_output))
+            mux_started = time.perf_counter()
+            run(mux_command, "Mux hasil RIFE dengan audio/subtitle asli", stream=True)
+            stage_times["ffmpeg_encode_mux"] += time.perf_counter() - mux_started
+
         if not partial_output.is_file() or partial_output.stat().st_size < 1024:
             raise RuntimeError("FFmpeg pipe tidak menghasilkan file output yang valid.")
-
         check = probe(partial_output)
         if check["width"] != target_width or check["height"] != target_height:
             raise RuntimeError(
                 f"Resolusi output tidak sesuai target: {check['width']}x{check['height']}"
             )
+        if use_rife and check["fps"] < requested_fps * 0.98:
+            raise RuntimeError(
+                f"FPS output tidak mencapai target: {check['fps']:.3f} < {requested_fps:.3f}"
+            )
         os.replace(partial_output, output)
         total = time.perf_counter() - started
         LOG.info(
-            "Durasi tahap pipe (detik): %s | ffmpeg_pipe_total=%.2f | total=%.2f",
+            "Durasi tahap pipe (detik): %s | total=%.2f",
             " | ".join(f"{key}={value:.2f}" for key, value in stage_times.items()),
-            total, total,
+            total,
         )
         LOG.info(
-            "Selesai: %s | %d frame | %.2f GiB",
+            "Selesai: %s | %d frame input | %.2f GiB",
             output, processed, output.stat().st_size / 1024**3,
         )
         return output
@@ -982,6 +1084,8 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output):
         output_error_file.close()
         if partial_output.exists():
             partial_output.unlink(missing_ok=True)
+        if rife_work is not None:
+            shutil.rmtree(rife_work, ignore_errors=True)
 
 
 def source_meets_target(info, target):
@@ -1039,7 +1143,7 @@ def process_video(source, cfg):
     LOG.info("Upscale backend: %s", upscale_backend_name if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
     partial_output = output.with_name(output.stem + ".partial" + output.suffix)
-    if not interpolation and (backend is None or isinstance(backend, AnimeVideoV3Backend)):
+    if backend is None or isinstance(backend, AnimeVideoV3Backend):
         return process_video_pipe(source, cfg, info, backend, output, partial_output)
     partial_output.unlink(missing_ok=True)
     work = Path(tempfile.mkdtemp(prefix="anime_enhance_", dir="/content"))
