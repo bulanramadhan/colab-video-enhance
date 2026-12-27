@@ -562,6 +562,10 @@ def queue_worker_loop():
     """Run one persisted queue item at a time; queued work survives runtime loss."""
     global ACTIVE_QUEUE_JOB_ID
     while True:
+        if job_store.is_queue_paused():
+            QUEUE_WAKE.wait(timeout=3)
+            QUEUE_WAKE.clear()
+            continue
         job = job_store.claim_next()
         if job is None:
             QUEUE_WAKE.wait(timeout=5)
@@ -601,6 +605,13 @@ def queue_worker_loop():
         finally:
             ACTIVE_QUEUE_JOB_ID = None
             QUEUE_WAKE.set()
+
+
+def set_queue_paused(paused: bool):
+    job_store.set_queue_paused(paused)
+    QUEUE_WAKE.set()
+    message = "Antrean dijeda. Job yang sedang berjalan tetap diselesaikan." if paused else "Antrean dilanjutkan."
+    return message, queue_rows()
 
 
 def start_queue_worker():
@@ -804,6 +815,9 @@ def make_app():
             queue_down = gr.Button("Turunkan")
             queue_remove = gr.Button("Hapus antrean", variant="stop")
             queue_retry = gr.Button("Ulangi job gagal/terputus")
+        with gr.Row():
+            queue_pause = gr.Button("Jeda antrean")
+            queue_resume = gr.Button("Lanjutkan antrean", variant="primary")
         queue_action_status = gr.Textbox(label="Status manajemen antrean", interactive=False)
         queue_refresh.click(refresh_queue_view, outputs=queue_table)
         queue_up.click(lambda jid: manage_queue(jid, "Naikkan"),
@@ -814,6 +828,8 @@ def make_app():
                            inputs=queue_job_id, outputs=[queue_action_status, queue_table])
         queue_retry.click(lambda jid: manage_queue(jid, "Ulangi"),
                           inputs=queue_job_id, outputs=[queue_action_status, queue_table])
+        queue_pause.click(lambda: set_queue_paused(True), outputs=[queue_action_status, queue_table])
+        queue_resume.click(lambda: set_queue_paused(False), outputs=[queue_action_status, queue_table])
         state_timer.tick(refresh_queue_view, inputs=None, outputs=queue_table, show_progress="hidden")
 
     return demo
