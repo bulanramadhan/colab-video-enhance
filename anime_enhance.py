@@ -490,7 +490,7 @@ def temporal_stabilize(current, previous, settings):
     confidence = np.exp(-difference / 24.0).astype(np.float32)
     alpha = np.clip(strength * confidence, 0.0, 0.65)[:, :, None]
     result = current.astype(np.float32) * (1.0 - alpha) + warped.astype(np.float32) * alpha
-    return np.clip(result, 0, 255).astype(np.uint8)
+    return np.rint(np.clip(result, 0, 255)).astype(np.uint8)
 
 
 def process_video(source, cfg):
