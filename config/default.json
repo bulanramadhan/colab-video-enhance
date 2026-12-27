@@ -58,7 +58,8 @@
     "interpolation_backend": "ffmpeg_minterpolate",
     "target_fps": 120,
     "temporal_denoise_strength": 0.12,
-    "temporal_consistency_strength": 0.18
+    "temporal_consistency_strength": 0.18,
+    "half_precision": true
   },
   "processing": {
     "max_frames": 0,
