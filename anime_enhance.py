@@ -177,10 +177,11 @@ def ensure_python_dependencies():
     except Exception:
         pass
     LOG.info("Memasang paket inference Real-ESRGAN tanpa mengubah Torch/torchvision...")
-    # BasicSR 1.4.2's legacy setup metadata can fail inside pip's isolated
-    # PEP 517 build environment on current Colab Python runtimes. Build against
-    # the already-provisioned runtime instead; --no-deps protects Colab's
-    # Torch/torchvision versions and pip output remains visible in the log.
+    # PyPI BasicSR 1.4.2 is incompatible with Python 3.13: its setup.py
+    # reads __version__ through exec()/locals(), whose behavior changed in
+    # Python 3.13. Use the upstream BasicSR source containing the Python 3.13
+    # packaging fix, while keeping dependency resolution disabled so Colab's
+    # preinstalled Torch/torchvision stack is never replaced.
     try:
         import setuptools  # noqa: F401
         import wheel  # noqa: F401
@@ -191,10 +192,15 @@ def ensure_python_dependencies():
     run([
         sys.executable, "-m", "pip", "install",
         "--disable-pip-version-check", "--no-build-isolation", "--no-deps",
-        "basicsr==1.4.2", "realesrgan==0.3.0",
+        "git+https://github.com/Disty0/BasicSR.git@master",
+    ], "Memasang BasicSR dengan perbaikan Python 3.13", stream=True)
+    run([
+        sys.executable, "-m", "pip", "install",
+        "--disable-pip-version-check", "--no-build-isolation", "--no-deps",
+        "realesrgan==0.3.0",
         "addict", "future", "lmdb", "PyYAML", "requests",
         "scikit-image", "scipy", "tqdm", "yapf"
-    ], "Instalasi dependency Real-ESRGAN", stream=True)
+    ], "Memasang dependency Real-ESRGAN", stream=True)
     # BasicSR 1.4.2 imports a torchvision module removed by newer torchvision.
     try:
         import torchvision.transforms.functional_tensor  # noqa: F401
