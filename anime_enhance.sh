@@ -148,6 +148,8 @@ print("[OK] Source repository siap.", flush=True)
 P["config"].setdefault("runtime", {})["repo_dir"] = dest
 os.environ.pop("GITHUB_TOKEN", None)
 worker = os.path.join(dest, "anime_enhance.py")
+subprocess.run([sys.executable, "-m", "py_compile", worker], check=True)
+print("[OK] Pemeriksaan sintaks worker lulus.", flush=True)
 subprocess.run([sys.executable, worker, "--config-json", json.dumps(P["config"])], check=True)
 '''
 bootstrap = bootstrap.replace("__PAYLOAD__", repr(json.dumps(payload)))
