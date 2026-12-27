@@ -72,12 +72,14 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 
 ## GPU acceleration
 
-- The Termux controller creates a Colab **T4 GPU** session when it needs to create a new session. An already-existing Colab session is reused, so its runtime type must still be GPU.
-- Real-ESRGAN is configured to use **CUDA by default** with FP16 enabled where supported. Neural RIFE also uses the available CUDA device; when either is selected, the controller writes `processing.device=cuda`.
-- Before processing, the worker reports the PyTorch CUDA build, GPU model and VRAM. If CUDA is required but unavailable, the job fails immediately with instructions to switch Colab to a T4 GPU instead of continuing slowly on CPU.
-- Real-CUGAN uses **Vulkan**, not CUDA; Anime4KCPP is currently built in CPU mode. OpenCV frame filters and the current FFmpeg H.264/H.265 encoding stage are CPU-based. CUDA acceleration therefore applies to the AI inference stages, not every pipeline operation.
-- Runtime GPU verification still requires a real Colab T4 execution; code configuration alone cannot guarantee that the active Colab session has a GPU attached.
+- New default presets use **Real-ESRGAN CUDA**, **RIFE CUDA** for frame interpolation, and **NVIDIA NVENC** (`h264_nvenc` / `hevc_nvenc`) for video encoding.
+- The worker checks that CUDA is available and that the required NVENC encoders exist before starting. It fails instead of silently substituting CPU inference or software video encoding.
+- RIFE's intermediate video is also encoded with H.264 NVENC. The final output uses the selected H.264/H.265 NVENC encoder.
+- Existing saved profiles can override defaults. Select no profile or update the profile to `interpolation_backend: "rife"` and `video_codec: "h264_nvenc"` / `"hevc_nvenc"` to use the accelerated path.
+- **This is not yet a 100% GPU-only pipeline.** Frame extraction, OpenCV image filters, frame resizing/canvas fitting, temporal optical-flow stabilization, PNG read/write, audio/subtitle handling and muxing still include CPU/host work. NVENC accelerates video encoding; it does not move those operations onto the GPU. Real-CUGAN uses Vulkan rather than CUDA, and Anime4KCPP remains CPU-only in this repository.
+- Full GPU-only processing would require replacing the remaining OpenCV/NumPy CPU stages with CUDA/PyTorch kernels and validating GPU decode/transfer paths. Those stages are not represented as GPU-accelerated until implemented and tested on a real Colab T4.
 
+`processing.device=cuda` remains mandatory for Real-ESRGAN/RIFE jobs. An existing Colab session is reused, so confirm it is attached to a T4 GPU. Runtime verification is still required; code configuration alone cannot prove that the current session has NVENC or that all kernels run on GPU.
 ## Model/runtime notes
 
 - Real-ESRGAN installs its inference packages without replacing the Colab-provided Torch/torchvision stack. If the runtime's Torch stack is incompatible, the worker stops with an error rather than silently replacing CUDA packages.
