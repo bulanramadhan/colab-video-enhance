@@ -46,7 +46,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 1. Install the `colab` CLI used by your existing workflow and Python 3.
 2. Copy `.env.example` to `.env`. Fill `GITHUB_TOKEN` only if the repository is private.
 3. Put source videos in `My Drive/colab-projects/video-enhance/source`. The controller creates the workspace folders automatically.
-4. Run `bash anime_enhance.sh`. The controller automatically checks the `anime-enhance` T4 session, mounts Drive, and launches the Gradio app.
+4. Run `bash anime_enhance.sh`. The controller automatically checks/creates the separate `anime-enhance-gradio` T4 session, mounts Drive, and launches Gradio without stopping an existing `anime-enhance` session.
 5. Open the printed share link and sign in with the random username/password printed in the Termux log. Choose the video from `source`, configure the job in the web UI, and start it. Output and logs are saved under the Drive workspace.
 
 For a private repository, use a fine-grained token restricted to this repository with **Contents: Read-only**. Keep `.env` private.
