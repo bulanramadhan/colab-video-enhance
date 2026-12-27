@@ -726,8 +726,8 @@ def process_video(source, cfg):
         video_codec = cfg["output"].get("video_codec", "hevc_nvenc")
         preset = str(cfg["output"].get("preset", "medium"))
         crf = str(cfg["output"].get("crf", 18))
-        encode_args = ffmpeg_video_args(video_codec, preset, crf, pixel_format)
         pixel_format = str(cfg["output"].get("pixel_format", "yuv420p"))
+        encode_args = ffmpeg_video_args(video_codec, preset, crf, pixel_format)
         audio_args = (["-c:a", "copy"] if cfg["output"].get("audio_mode", "copy") == "copy"
                       else ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")])
         subtitle_args = []
