@@ -1,9 +1,70 @@
 {
-  "input": {"path": "", "extensions": [".mp4", ".mkv", ".avi", ".mov", ".webm", ".m4v"], "recursive": false},
-  "output": {"directory": "", "suffix": "_enhanced", "container": "mp4", "video_codec": "libx265", "crf": 18, "preset": "slow", "pixel_format": "yuv420p", "audio_mode": "copy", "audio_codec": "aac", "audio_bitrate": "192k", "keep_subtitles": true, "overwrite": false},
-  "target": {"width": 1920, "height": 1080, "fps": 120, "preserve_aspect_ratio": true, "crop": false},
-  "upscale": {"enabled": true, "backend": "realesrgan", "model": "RealESRGAN_x4plus_anime_6B", "scale": 4, "tile": 256, "tile_pad": 10, "pre_pad": 0, "half_precision": true},
-  "image": {"denoise_strength": 0.30, "deblur_strength": 0.25, "sharpen_strength": 0.40, "detail_recovery": 0.55, "line_art_strength": 0.35, "brightness": 0.0, "contrast": 1.0, "saturation": 1.0, "gamma": 1.0},
-  "temporal": {"denoise_enabled": false, "consistency_strength": 0.0, "interpolation_enabled": true, "interpolation_backend": "rife", "target_fps": 120},
-  "processing": {"batch_size": 1, "max_frames": 0, "resume": true, "keep_temp": false, "device": "auto"}
+  "input": {
+    "path": "",
+    "extensions": [
+      ".mp4",
+      ".mkv",
+      ".avi",
+      ".mov",
+      ".webm",
+      ".m4v"
+    ],
+    "recursive": false
+  },
+  "output": {
+    "directory": "",
+    "suffix": "_enhanced",
+    "container": "mp4",
+    "video_codec": "libx265",
+    "crf": 18,
+    "preset": "slow",
+    "pixel_format": "yuv420p",
+    "audio_mode": "copy",
+    "audio_codec": "aac",
+    "audio_bitrate": "192k",
+    "keep_subtitles": true,
+    "overwrite": false
+  },
+  "target": {
+    "width": 1920,
+    "height": 1080,
+    "fps": 120,
+    "preserve_aspect_ratio": true,
+    "crop": false
+  },
+  "upscale": {
+    "enabled": true,
+    "backend": "realesrgan",
+    "model": "RealESRGAN_x4plus_anime_6B",
+    "scale": 4,
+    "tile": 256,
+    "tile_pad": 10,
+    "pre_pad": 0,
+    "half_precision": true
+  },
+  "image": {
+    "denoise_strength": 0.3,
+    "deblur_strength": 0.25,
+    "sharpen_strength": 0.4,
+    "detail_recovery": 0.55,
+    "line_art_strength": 0.35,
+    "brightness": 0,
+    "contrast": 1,
+    "saturation": 1,
+    "gamma": 1
+  },
+  "temporal": {
+    "denoise_enabled": false,
+    "consistency_strength": 0,
+    "interpolation_enabled": true,
+    "interpolation_backend": "ffmpeg_minterpolate",
+    "target_fps": 120
+  },
+  "processing": {
+    "batch_size": 1,
+    "max_frames": 0,
+    "resume": true,
+    "keep_temp": false,
+    "device": "auto"
+  }
 }
