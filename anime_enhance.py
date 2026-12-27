@@ -106,6 +106,16 @@ def validate_config(cfg):
     interpolation_backend = str(cfg["temporal"].get("interpolation_backend", "ffmpeg_minterpolate")).lower()
     if interpolation_backend not in ("ffmpeg_minterpolate", "rife"):
         raise ValueError("temporal.interpolation_backend harus ffmpeg_minterpolate atau rife.")
+    if backend == "realcugan":
+        if int(cfg["upscale"].get("scale", 2)) not in (1, 2, 3, 4):
+            raise ValueError("Real-CUGAN scale harus 1, 2, 3, atau 4.")
+        if int(cfg["upscale"].get("noise_level", -1)) not in (-1, 0, 1, 2, 3):
+            raise ValueError("Real-CUGAN noise_level harus -1, 0, 1, 2, atau 3.")
+        if int(cfg["upscale"].get("gpu_id", 0)) < -1:
+            raise ValueError("Real-CUGAN gpu_id harus -1 (CPU) atau indeks Vulkan GPU non-negatif.")
+        tile = int(cfg["upscale"].get("tile", 0))
+        if tile != 0 and tile < 32:
+            raise ValueError("Real-CUGAN tile harus 0 (auto) atau minimal 32.")
     for key in ("contrast", "saturation", "gamma"):
         value = float(cfg["image"].get(key, 1))
         if value <= 0 or value > 4:
