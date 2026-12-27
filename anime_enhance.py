@@ -95,6 +95,10 @@ def validate_config(cfg):
         raise ValueError("output.audio_mode harus 'copy' atau 'encode'.")
     if cfg["processing"].get("device", "auto") not in ("auto", "cuda", "cpu"):
         raise ValueError("processing.device harus auto, cuda, atau cpu.")
+    for key in ("temporal_denoise_strength", "temporal_consistency_strength"):
+        value = float(cfg["temporal"].get(key, 0))
+        if not 0 <= value <= 1:
+            raise ValueError(f"temporal.{key} harus berada pada rentang 0-1.")
 
 
 def run(cmd, label):
@@ -425,6 +429,26 @@ def make_backend(cfg):
     raise ValueError(f"Backend AI tidak dikenal atau belum tersedia: {backend}")
 
 
+def temporal_stabilize(current, previous, settings):
+    denoise = float(settings.get("temporal_denoise_strength", 0))
+    consistency = float(settings.get("temporal_consistency_strength", 0))
+    strength = max(denoise, consistency)
+    if previous is None or strength <= 0 or previous.shape != current.shape:
+        return current
+    prev_gray = cv2.cvtColor(previous, cv2.COLOR_BGR2GRAY)
+    curr_gray = cv2.cvtColor(current, cv2.COLOR_BGR2GRAY)
+    flow = cv2.calcOpticalFlowFarneback(prev_gray, curr_gray, None, 0.5, 3, 21, 3, 5, 1.2, 0)
+    height, width = curr_gray.shape
+    grid_x, grid_y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
+    warped = cv2.remap(previous, grid_x - flow[:, :, 0], grid_y - flow[:, :, 1],
+                       interpolation=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+    difference = np.mean(np.abs(current.astype(np.float32) - warped.astype(np.float32)), axis=2)
+    confidence = np.exp(-difference / 24.0).astype(np.float32)
+    alpha = np.clip(strength * confidence, 0.0, 0.65)[:, :, None]
+    result = current.astype(np.float32) * (1.0 - alpha) + warped.astype(np.float32) * alpha
+    return np.clip(result, 0, 255).astype(np.uint8)
+
+
 def process_video(source, cfg):
     info = probe(source)
     LOG.info("Input: %s | %dx%d | %.3f FPS | %.1fs", source.name, info["width"], info["height"], info["fps"], info["duration"])
@@ -459,6 +483,7 @@ def process_video(source, cfg):
             raise RuntimeError("Tidak ada frame yang berhasil diekstrak.")
         LOG.info("Memproses %d frame...", len(files))
         target = cfg["target"]
+        previous_frame = None
         for index, path in enumerate(files, 1):
             frame = cv2.imread(str(path), cv2.IMREAD_COLOR)
             if frame is None:
@@ -479,6 +504,8 @@ def process_video(source, cfg):
                 if target.get("crop", False):
                     raise ValueError("crop=true tidak didukung; desain default mempertahankan seluruh gambar.")
                 frame = cv2.resize(frame, (tw, th), interpolation=cv2.INTER_LANCZOS4)
+            frame = temporal_stabilize(frame, previous_frame, cfg["temporal"])
+            previous_frame = frame.copy()
             dest = frames_out / path.name
             if not cv2.imwrite(str(dest), frame):
                 raise RuntimeError(f"Gagal menulis frame: {dest.name}")
