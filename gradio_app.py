@@ -738,14 +738,38 @@ def make_app():
     profiles = list_profiles()
 
     custom_css = """
-    .gradio-container {max-width: 1440px !important; margin: 0 auto !important;}
-    .app-hero {padding: 26px 30px; border-radius: 18px; margin-bottom: 16px;
+    /* Mobile-first layout: comfortable touch targets and no forced horizontal layout. */
+    .gradio-container {width: min(100%, 1440px) !important; max-width: 1440px !important; margin: 0 auto !important; padding: clamp(8px, 2.2vw, 22px) !important;}
+    .app-hero {padding: clamp(18px, 4vw, 30px); border-radius: 18px; margin-bottom: 14px;
       background: linear-gradient(120deg, #172554 0%, #1e3a8a 52%, #312e81 100%); color: white;}
-    .app-hero h1 {font-size: clamp(25px, 4vw, 36px); margin: 0 0 8px 0; color: white;}
-    .app-hero p {opacity: .88; margin: 0; font-size: 15px;}
-    .section-card {border: 1px solid var(--border-color-primary); border-radius: 15px; padding: 16px;}
-    .muted-note {color: var(--body-text-color-subdued); font-size: 13px;}
+    .app-hero h1 {font-size: clamp(23px, 5vw, 36px); line-height: 1.15; margin: 0 0 8px 0; color: white;}
+    .app-hero p {opacity: .9; margin: 0; font-size: clamp(13px, 2.5vw, 15px); line-height: 1.5;}
+    .section-card {border: 1px solid var(--border-color-primary); border-radius: 15px; padding: clamp(12px, 2.5vw, 18px);}
+    .muted-note {color: var(--body-text-color-subdued); font-size: 13px; line-height: 1.5;}
+    button {min-height: 44px !important; touch-action: manipulation;}
+    input, textarea {font-size: 16px !important;}
+    .tab-nav {gap: 6px !important; overflow-x: auto !important; flex-wrap: nowrap !important; scrollbar-width: thin;}
+    .tab-nav button {min-height: 44px !important; white-space: nowrap !important; flex: 0 0 auto !important; padding-inline: 14px !important;}
+    .queue-table {overflow-x: auto !important;}
     footer {display:none !important;}
+    @media (max-width: 700px) {
+      .gradio-container {padding: 8px !important;}
+      .app-hero {border-radius: 14px; margin-bottom: 10px;}
+      .app-hero h1 {font-size: 24px;}
+      .app-hero p {font-size: 13px;}
+      .gradio-container .row {flex-direction: column !important; align-items: stretch !important; gap: 10px !important;}
+      .gradio-container .row > * {min-width: 0 !important; width: 100% !important; flex: 1 1 auto !important;}
+      .gradio-container button {width: 100% !important; min-height: 46px !important;}
+      .gradio-container .tab-nav {flex-direction: row !important; align-items: stretch !important;}
+      .gradio-container .tab-nav button {width: auto !important; min-width: max-content !important;}
+      .gradio-container .block {border-radius: 12px;}
+      .gradio-container label {font-size: 14px !important;}
+      .gradio-container input, .gradio-container textarea, .gradio-container select {font-size: 16px !important;}
+      .queue-table table {min-width: 620px;}
+    }
+    @media (min-width: 701px) {
+      .gradio-container .row {align-items: stretch;}
+    }
     """
     with gr.Blocks(title="Anime Video Studio", theme=gr.themes.Soft(), css=custom_css) as demo:
         gr.HTML(
@@ -877,7 +901,7 @@ def make_app():
                 queue_table = gr.Dataframe(
                     headers=["ID job", "Video", "Status", "Progres (%)", "ETA", "Posisi"],
                     value=queue_rows(), datatype=["str", "str", "str", "number", "str", "number"],
-                    interactive=False, wrap=True, label="Antrean dan riwayat job",
+                    interactive=False, wrap=True, label="Antrean dan riwayat job", elem_classes=["queue-table"],
                 )
                 with gr.Row():
                     queue_job_id = gr.Textbox(label="ID job", placeholder="Salin ID job dari tabel")
