@@ -6,9 +6,9 @@ Configurable anime-video enhancement pipeline controlled from Termux and execute
 
 - **Termux controller**: `anime_enhance.sh` has no interactive menu. It checks/creates a T4 session, mounts Drive, clones/updates only `gradio-ui`, then runs the app with foreground `colab exec --timeout 0`.
 - **Gradio UI**: `gradio_app.py` creates a random username/password and a `share=True` link. It provides Drive source selection, Fast/Balanced/Good presets, advanced controls, profile load/save, five-second preview, one-at-a-time jobs, Stop, progress, ETA, and live logs.
-- **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast/no-interpolation jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files. Jobs using RIFE retain the frame-based path for now.
+- **Colab worker**: `anime_enhance.py` uses `realesr-animevideov3` batched CUDA FP16 inference. Fast, direct-encode, FFmpeg minterpolate, and RIFE jobs use FFmpeg rawvideo pipes instead of extracting and writing thousands of PNG files.
 - **GitHub source**: public clone or private clone with a fine-grained read-only token in local `.env`.
-- **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Temporary frame sequences stay under `/content`.
+- **Google Drive**: source/output, logs, user profiles, Real-ESRGAN weights and RIFE model checkpoints persist across Colab resets. Pipe-based jobs avoid temporary PNG frame sequences; RIFE uses a temporary NVENC MP4 intermediate under `/content`.
 
 ## Feature status
 
@@ -20,7 +20,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Private GitHub clone and fast-forward update | Implemented; token is not put in remote URL or Git config | Needs private-repo verification |
 | Custom JSON config and named Drive profiles | Implemented; profile values override base config while job paths remain protected | Needs run verification |
 | 1080p target and aspect-ratio preservation without crop | Implemented; letterbox/pillarbox when aspect ratios differ | Needs visual audit |
-| Real-ESRGAN anime 4x upscaler | Python adapter, pinned package bootstrap, Drive weight cache | Colab/Torch compatibility needs verification |
+| `realesr-animevideov3` anime video upscaler | Compact SRVGG model, CUDA FP16 frame batches, adaptive batch reduction, Drive weight cache | Colab/Torch compatibility and T4 throughput need verification |
 | Real-CUGAN ncnn-vulkan backend | Linux release bootstrap, persistent model bundle, batch frame processing, CPU (`gpu_id=-1`) or Vulkan GPU | Execution needs verification on the selected device |
 | Anime4KCPP v3.2 image backend | CPU CLI built from source once and cached on Drive | Colab build/model availability needs verification |
 | Denoise, edge-aware line enhancement, sharpening/detail and color controls | OpenCV frame filters | Visual tuning needed |
@@ -30,7 +30,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Audio/metadata/chapter preservation, optional subtitle remux, MP4/MKV/MOV output | FFmpeg with partial-file validation and atomic finalization | Codec/container matrix needs verification |
 | Legacy Anime4K GLSL shader playback | Not part of this file-based enhancement worker; Anime4KCPP v3 CNN upscaling is implemented | Separate mpv/plugin workflow, not a pending video-worker feature |
 | Learned temporal restoration network | Not included; motion-compensated temporal denoise/consistency is implemented | Optional advanced model outside the current feature scope |
-| Automated worker preflight tests | Eight unit tests run before every Colab job | Added; first Colab run pending |
+| Automated worker preflight tests | 11 unit tests plus `py_compile` run before Gradio starts | Added; Colab execution pending |
 | Full sample-based quality and performance audit | Not run | Pending |
 
 ## Quick start (Termux)
@@ -49,7 +49,8 @@ Choose a profile in the Gradio UI. Profiles are loaded from `My Drive/colab-proj
 
 - `balanced` — Real-ESRGAN, restrained image filters, optical-flow interpolation.
 - `rife_120fps` — Real-ESRGAN with neural RIFE 120 FPS interpolation.
-- `realcugan_cpu` — Real-CUGAN CPU profile.\n- `realcugan_vulkan` — Real-CUGAN Vulkan GPU profile.
+- `realcugan_cpu` — Real-CUGAN CPU profile.
+- `realcugan_vulkan` — Real-CUGAN Vulkan GPU profile.
 - `anime4kcpp_rife` — Anime4KCPP v3.2 CNN upscaling with RIFE 120 FPS interpolation.
 
 Profiles are ordinary editable JSON files. Bundled templates are loaded directly from the repository; a same-named JSON file in the Drive profile folder overrides the bundled template. Add or edit files in `DRIVE_PROFILE_DIR` for personal presets. Nested objects merge recursively. The active job's input path, output path, log directory, profile directory and model cache are protected from profile overrides.
@@ -61,10 +62,12 @@ Edit `config/default.json` or create a profile. Key settings:
 - `target.width / target.height`: output canvas; default 1920×1080.
 - `target.preserve_aspect_ratio`: retain the entire source image; no crop.
 - `upscale.backend`: `realesrgan`, `realcugan` or `anime4kcpp` (Anime4KCPP v3.2 CNN model, not the original GLSL shader chain).
-- `upscale.scale`, `tile`, `tile_pad`, `half_precision`: model controls.
+- `upscale.model`: `realesr-animevideov3` is the Gradio branch's compact anime-video model.
+- `upscale.scale`, `batch_size`, `half_precision`: AI scale and batched FP16 controls.
 - `image.*_strength`: denoise, deblur-like unsharp masking, sharpening, detail recovery and line-art enhancement (0–1).
 - `temporal.interpolation_backend`: `ffmpeg_minterpolate` or `rife`.
-- `temporal.target_fps`: output frame rate, default 120. RIFE uses power-of-two neural interpolation internally, then resamples to the exact target FPS while preserving clip duration.\n- `temporal.half_precision`: use FP16 RIFE inference on supported CUDA GPUs.
+- `temporal.target_fps`: requested frame rate. Lower FPS is sampled before inference; higher FPS is generated only when interpolation is enabled. RIFE uses power-of-two neural interpolation internally, then resamples to the exact target FPS while preserving clip duration.
+- `temporal.half_precision`: use FP16 RIFE inference on supported CUDA GPUs.
 - `temporal.temporal_denoise_strength / temporal_consistency_strength`: confidence-gated motion-compensated temporal blending (0–1).
 - `output.*`: container, video codec, CRF, preset, audio and subtitle handling.
 - `processing.device`: Real-ESRGAN/RIFE `cuda` (default and required for the CUDA path), `auto` or `cpu`. The controller selects `cuda` automatically for Real-ESRGAN and RIFE. The worker prints the detected GPU/VRAM and stops before processing if CUDA was required but is unavailable; it will not silently fall back to slow CPU inference.
@@ -73,7 +76,7 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 
 ## GPU acceleration
 
-- New default presets use **Real-ESRGAN CUDA**, **RIFE CUDA** for frame interpolation, and **NVIDIA NVENC** (`h264_nvenc` / `hevc_nvenc`) for video encoding.
+- The Gradio presets use **realesr-animevideov3 CUDA FP16 batches** when AI upscaling is needed, optional **RIFE CUDA** for frame interpolation, and **NVIDIA NVENC** (`h264_nvenc` / `hevc_nvenc`) for video encoding.
 - The worker checks that CUDA is available and that the required NVENC encoders exist before starting. It fails instead of silently substituting CPU inference or software video encoding.
 - RIFE's intermediate video is also encoded with H.264 NVENC. The final output uses the selected H.264/H.265 NVENC encoder.
 - Existing saved profiles can override defaults. Select no profile or update the profile to `interpolation_backend: "rife"` and `video_codec: "h264_nvenc"` / `"hevc_nvenc"` to use the accelerated path.
@@ -94,7 +97,7 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 ## Security
 
 - `.env` is ignored by Git and should have restrictive local permissions.
-- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and the eight worker unit tests before processing starts.
+- The controller never prints the token value. The private-clone token is passed only as a temporary Git HTTP authorization header in the one-time Colab bootstrap, then the wrapper deletes itself before running the worker. The bootstrap performs `py_compile` and all 11 worker unit tests before launching the Gradio server.
 - Use a dedicated read-only fine-grained token and revoke it if exposed.
 - The Colab runtime and execution logs remain within the user's Google account.
 
