@@ -145,6 +145,32 @@ def ensure_python_dependencies():
         ) from exc
 
 
+def ensure_rife_backend(cfg):
+    runtime = cfg.get("runtime", {})
+    repo_dir = Path(runtime.get("rife_repo_dir", "/content/ECCV2022-RIFE"))
+    model_dir = Path(runtime.get("rife_model_dir", str(Path(runtime.get("model_dir", "/content/AnimeEnhancerModels")) / "RIFE")))
+    if not (repo_dir / "inference_video.py").is_file():
+        if repo_dir.exists() and any(repo_dir.iterdir()):
+            raise RuntimeError(f"Folder RIFE ada tetapi bukan checkout yang valid: {repo_dir}")
+        repo_dir.parent.mkdir(parents=True, exist_ok=True)
+        run(["git", "clone", "--depth", "1", "https://github.com/hzwer/ECCV2022-RIFE.git", str(repo_dir)], "Mengambil source RIFE")
+    model_dir.mkdir(parents=True, exist_ok=True)
+    if not list(model_dir.rglob("*.pkl")):
+        LOG.info("Mengunduh model pretrained RIFE resmi ke cache Google Drive...")
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video", "moviepy==1.0.3"], check=True)
+        archive = model_dir / "rife-models.zip"
+        run(["gdown", "--id", "1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE")
+        import zipfile
+        with zipfile.ZipFile(archive) as zf:
+            zf.extractall(model_dir)
+        archive.unlink(missing_ok=True)
+    if not list(model_dir.rglob("*.pkl")):
+        raise RuntimeError(f"Checkpoint RIFE tidak ditemukan di {model_dir}; ekstraksi model gagal.")
+    runtime["rife_repo_dir"] = str(repo_dir)
+    runtime["rife_model_dir"] = str(model_dir)
+    LOG.info("RIFE source: %s | model cache: %s", repo_dir, model_dir)
+
+
 def require_tools():
     missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
     if missing:
@@ -295,8 +321,10 @@ def process_video(source, cfg):
     interpolation = bool(temporal.get("interpolation_enabled"))
     interpolation_backend = str(temporal.get("interpolation_backend", "ffmpeg_minterpolate")).lower()
     target_fps = float(temporal.get("target_fps", cfg["target"].get("fps", 120)))
-    if interpolation and interpolation_backend not in ("ffmpeg_minterpolate",):
-        raise RuntimeError(f"Backend interpolasi {interpolation_backend} belum tersedia. Gunakan ffmpeg_minterpolate atau nonaktifkan interpolasi.")
+    if interpolation and interpolation_backend not in ("ffmpeg_minterpolate", "rife"):
+        raise RuntimeError(f"Backend interpolasi tidak dikenal: {interpolation_backend}")
+    if interpolation and interpolation_backend == "rife" and abs(target_fps - round(target_fps)) > 0.001:
+        raise ValueError("Backend RIFE memerlukan target_fps berupa bilangan bulat.")
     backend = make_backend(cfg)
     LOG.info("Upscale backend: %s", cfg["upscale"].get("backend", "disabled") if backend else "disabled")
     LOG.info("Interpolation backend: %s", interpolation_backend if interpolation else "disabled")
@@ -347,31 +375,54 @@ def process_video(source, cfg):
                 LOG.info("Frame %d/%d (%.1f%%)", index, len(files), index * 100 / len(files))
         fps = info["fps"] or 24.0
         video_codec = cfg["output"].get("video_codec", "libx265")
-        cmd = ["ffmpeg", "-hide_banner", "-y" if cfg["output"].get("overwrite") else "-n", "-framerate", f"{fps:.8f}", "-i", str(frames_out / "%08d.png"), "-i", str(source), "-map", "0:v:0", "-map", "1:a?"]
-        if interpolation and target_fps > fps + 0.01:
-            # Motion-compensated optical-flow interpolation (not a neural RIFE model).
-            vf = (f"minterpolate=fps={target_fps:g}:mi_mode=mci:"
-                  "mc_mode=aobmc:me_mode=bidir:vsbmc=1")
-            cmd += ["-vf", vf]
-            LOG.info("Interpolasi motion-compensated: %.3f -> %.3f FPS (FFmpeg minterpolate)", fps, target_fps)
-        else:
-            LOG.info("FPS output dipertahankan: %.3f", fps)
-        cmd += ["-c:v", video_codec, "-preset", str(cfg["output"].get("preset", "slow")), "-crf", str(cfg["output"].get("crf", 18)), "-pix_fmt", str(cfg["output"].get("pixel_format", "yuv420p"))]
-        if cfg["output"].get("audio_mode", "copy") == "copy":
-            cmd += ["-c:a", "copy"]
-        else:
-            cmd += ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")]
+        preset = str(cfg["output"].get("preset", "slow"))
+        crf = str(cfg["output"].get("crf", 18))
+        pixel_format = str(cfg["output"].get("pixel_format", "yuv420p"))
+        overwrite_flag = "-y" if cfg["output"].get("overwrite") else "-n"
+        audio_args = (["-c:a", "copy"] if cfg["output"].get("audio_mode", "copy") == "copy"
+                      else ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")])
+        subtitle_args = []
         if cfg["output"].get("keep_subtitles", False):
-            cmd += ["-map", "1:s?"]
-            if container.lower() == "mp4":
-                cmd += ["-c:s", "mov_text"]
+            subtitle_args = ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
+        faststart_args = ["-movflags", "+faststart"] if container.lower() == "mp4" else []
+        if interpolation and target_fps > fps + 0.01 and interpolation_backend == "rife":
+            intermediate = work / "pre_rife.mp4"
+            interpolated = work / "rife_interpolated.mp4"
+            run(["ffmpeg", "-hide_banner", "-y", "-framerate", f"{fps:.8f}", "-i",
+                 str(frames_out / "%08d.png"), "-an", "-c:v", "libx264", "-preset", "ultrafast",
+                 "-crf", "10", "-pix_fmt", "yuv420p", str(intermediate)], "Menyusun video sementara untuk RIFE")
+            runtime = cfg.get("runtime", {})
+            rife_repo = Path(runtime.get("rife_repo_dir", "/content/ECCV2022-RIFE"))
+            rife_model = Path(runtime.get("rife_model_dir", "/content/AnimeEnhancerModels/RIFE"))
+            rife_cmd = [sys.executable, str(rife_repo / "inference_video.py"), "--video", str(intermediate),
+                        "--output", str(interpolated), "--fps", str(int(round(target_fps))),
+                        "--model", str(rife_model)]
+            if bool(cfg["upscale"].get("half_precision", True)):
+                rife_cmd.append("--fp16")
+            run(rife_cmd, "Interpolasi neural RIFE")
+            mux = ["ffmpeg", "-hide_banner", overwrite_flag, "-i", str(interpolated), "-i", str(source),
+                   "-map", "0:v:0", "-map", "1:a?"]
+            mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
+            mux += audio_args
+            if cfg["output"].get("keep_subtitles", False):
+                mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
+            mux += ["-shortest"] + faststart_args + [str(output)]
+            run(mux, "Mux hasil RIFE dengan audio/subtitle asli")
+            LOG.info("Interpolasi neural RIFE: %.3f -> %.3f FPS", fps, target_fps)
+        else:
+            cmd = ["ffmpeg", "-hide_banner", overwrite_flag, "-framerate", f"{fps:.8f}",
+                   "-i", str(frames_out / "%08d.png"), "-i", str(source),
+                   "-map", "0:v:0", "-map", "1:a?"]
+            if interpolation and target_fps > fps + 0.01:
+                vf = (f"minterpolate=fps={target_fps:g}:mi_mode=mci:"
+                      "mc_mode=aobmc:me_mode=bidir:vsbmc=1")
+                cmd += ["-vf", vf]
+                LOG.info("Interpolasi optical-flow: %.3f -> %.3f FPS", fps, target_fps)
             else:
-                cmd += ["-c:s", "copy"]
-        cmd += ["-shortest"]
-        if container.lower() == "mp4":
-            cmd += ["-movflags", "+faststart"]
-        cmd += [str(output)]
-        run(cmd, "Menyusun video dan mempertahankan audio")
+                LOG.info("FPS output dipertahankan: %.3f", fps)
+            cmd += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
+            cmd += audio_args + subtitle_args + ["-shortest"] + faststart_args + [str(output)]
+            run(cmd, "Menyusun video dan mempertahankan audio")
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
         if cfg["processing"].get("keep_temp"):
@@ -407,6 +458,8 @@ def main():
     require_tools()
     if cfg["upscale"].get("enabled", True) and str(cfg["upscale"].get("backend", "realesrgan")).lower() == "realesrgan":
         ensure_python_dependencies()
+    if cfg["temporal"].get("interpolation_enabled") and str(cfg["temporal"].get("interpolation_backend", "")).lower() == "rife":
+        ensure_rife_backend(cfg)
     runtime = cfg.get("runtime", {})
     model_dir = runtime.get("model_dir")
     if model_dir:
