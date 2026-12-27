@@ -239,7 +239,7 @@ def apply_profile_to_controls(name: str, preset: str):
     values = (
         int(target.get("width", 1280)),
         int(target.get("height", 720)),
-        int(target.get("fps", 30)),
+        float(target.get("fps", 30)),
         bool(upscale.get("enabled", False)),
         bool(temporal.get("interpolation_enabled", False)),
         float(image.get("denoise_strength", 0)),
