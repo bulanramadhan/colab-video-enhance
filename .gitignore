@@ -10,6 +10,8 @@ models/*
 !models/.gitkeep
 profiles/custom/*
 !profiles/custom/.gitkeep
+!profiles/custom/*.json
+!profiles/custom/README.md
 output/
 temp/
 *.mp4
