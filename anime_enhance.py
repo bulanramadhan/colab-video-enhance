@@ -580,7 +580,7 @@ def process_video(source, cfg):
                       else ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")])
         subtitle_args = []
         if cfg["output"].get("keep_subtitles", False):
-            subtitle_args = ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
+            subtitle_args = ["-map", "1:s?", "-c:s", "mov_text" if container.lower() in ("mp4", "mov") else "copy"]
         faststart_args = ["-movflags", "+faststart"] if container.lower() == "mp4" else []
         if interpolation and target_fps > fps + 0.01 and interpolation_backend == "rife":
             intermediate = work / "pre_rife.mp4"
@@ -622,7 +622,7 @@ def process_video(source, cfg):
             mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
-                mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
+                mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() in ("mp4", "mov") else "copy"]
             mux += faststart_args + [str(partial_output)]
             run(mux, "Mux hasil RIFE dengan audio/subtitle asli")
             LOG.info("Interpolasi neural RIFE: %.3f -> %.3f FPS", fps, target_fps)
