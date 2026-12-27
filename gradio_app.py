@@ -98,10 +98,10 @@ def load_profile(name: str) -> dict:
 
 def preset_values(preset: str):
     if preset == "Cepat":
-        return 1280, 720, 30, False, False, 0.0, 0.0, 0.0, 0.0, "h264_nvenc"
+        return 1280, 720, 30, False, False, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, "h264_nvenc"
     if preset == "Bagus":
-        return 1920, 1080, 60, True, True, 0.0, 0.20, 0.25, 0.15, "hevc_nvenc"
-    return 1920, 1080, 60, True, False, 0.0, 0.15, 0.20, 0.10, "h264_nvenc"
+        return 1920, 1080, 60, True, True, 0.0, 0.20, 0.25, 0.15, 0.10, 0.15, "hevc_nvenc"
+    return 1920, 1080, 60, True, False, 0.0, 0.15, 0.20, 0.10, 0.05, 0.08, "h264_nvenc"
 
 
 def apply_preset(preset: str):
@@ -154,6 +154,8 @@ def build_job_config(
     sharpen: float,
     detail: float,
     line_art: float,
+    temporal_denoise: float,
+    temporal_consistency: float,
     codec: str,
     crf: int,
     batch_size: int,
@@ -204,6 +206,8 @@ def build_job_config(
         interpolation_enabled=bool(enable_interpolation),
         interpolation_backend="rife",
         target_fps=int(fps),
+        temporal_denoise_strength=float(temporal_denoise),
+        temporal_consistency_strength=float(temporal_consistency),
         half_precision=bool(fp16),
     )
     config.setdefault("processing", {}).update(device="cuda", keep_temp=False)
@@ -238,8 +242,8 @@ def request_stop():
 
 def run_job(
     filename, preset, profile_name, width, height, fps, enable_upscale,
-    enable_interpolation, denoise, sharpen, detail, line_art, codec,
-    crf, batch_size, fp16, preserve_aspect,
+    enable_interpolation, denoise, sharpen, detail, line_art,
+    temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect,
 ):
     global ACTIVE_PROCESS
     if not JOB_LOCK.acquire(blocking=False):
@@ -255,7 +259,8 @@ def run_job(
         config, source = build_job_config(
             filename, preset, profile_name, width, height, fps,
             enable_upscale, enable_interpolation, denoise, sharpen,
-            detail, line_art, codec, crf, batch_size, fp16, preserve_aspect,
+            detail, line_art, temporal_denoise, temporal_consistency,
+            codec, crf, batch_size, fp16, preserve_aspect,
         )
         OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -343,7 +348,8 @@ def run_job(
 
 def save_profile(
     name, preset, width, height, fps, enable_upscale, enable_interpolation,
-    denoise, sharpen, detail, line_art, codec, crf, batch_size, fp16, preserve_aspect,
+    denoise, sharpen, detail, line_art, temporal_denoise, temporal_consistency,
+    codec, crf, batch_size, fp16, preserve_aspect,
 ):
     safe = re.fullmatch(r"[A-Za-z0-9_.-]{1,64}", (name or "").strip())
     if not safe or name in (".", ".."):
@@ -366,6 +372,8 @@ def save_profile(
         "temporal": {
             "interpolation_enabled": bool(enable_interpolation),
             "interpolation_backend": "rife", "target_fps": int(fps),
+            "temporal_denoise_strength": float(temporal_denoise),
+            "temporal_consistency_strength": float(temporal_consistency),
             "half_precision": bool(fp16),
         },
         "output": {"video_codec": codec, "crf": int(crf), "overwrite": True},
@@ -436,6 +444,9 @@ def make_app():
                 detail = gr.Slider(0, 1, value=0, step=0.05, label="Detail recovery")
                 line_art = gr.Slider(0, 1, value=0, step=0.05, label="Line-art enhancement")
             with gr.Row():
+                temporal_denoise = gr.Slider(0, 1, value=0, step=0.05, label="Temporal denoise")
+                temporal_consistency = gr.Slider(0, 1, value=0, step=0.05, label="Temporal consistency")
+            with gr.Row():
                 codec = gr.Radio(["h264_nvenc", "hevc_nvenc"], value="h264_nvenc", label="Encoder GPU")
                 crf = gr.Slider(14, 30, value=20, step=1, label="Kualitas (CRF)")
             with gr.Row():
@@ -466,20 +477,21 @@ def make_app():
             apply_preset,
             inputs=preset,
             outputs=[width, height, fps, enable_upscale, enable_interpolation,
-                     denoise, sharpen, detail, line_art, codec, profile_notice],
+                     denoise, sharpen, detail, line_art, temporal_denoise,
+                     temporal_consistency, codec, profile_notice],
         )
         save_profile_button.click(
             save_profile,
             inputs=[profile_name, preset, width, height, fps, enable_upscale,
                     enable_interpolation, denoise, sharpen, detail, line_art,
-                    codec, crf, batch_size, fp16, preserve_aspect],
+                    temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect],
             outputs=[save_profile_status, profile],
         )
         start_button.click(
             run_job,
             inputs=[video, preset, profile, width, height, fps, enable_upscale,
                     enable_interpolation, denoise, sharpen, detail, line_art,
-                    codec, crf, batch_size, fp16, preserve_aspect],
+                    temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect],
             outputs=[status, progress, eta, logs, output],
             concurrency_limit=1,
             concurrency_id="enhancement-job",
