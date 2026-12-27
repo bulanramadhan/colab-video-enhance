@@ -270,13 +270,39 @@ def gpu_report():
     LOG.info("Python: %s", sys.version.split()[0])
     try:
         import torch
+        LOG.info("PyTorch: %s | CUDA build: %s", torch.__version__, torch.version.cuda or "none")
         if torch.cuda.is_available():
             p = torch.cuda.get_device_properties(0)
-            LOG.info("GPU: %s | VRAM %.1f GiB | CUDA %s", p.name, p.total_memory / 1024**3, torch.version.cuda)
-        else:
-            LOG.warning("CUDA GPU tidak tersedia; Real-ESRGAN GPU inference tidak dapat berjalan.")
+            LOG.info("CUDA AKTIF: %s | VRAM %.1f GiB | device=cuda:0", p.name, p.total_memory / 1024**3)
+            LOG.info("CUDA runtime: %s", torch.version.cuda)
+            return True
+        LOG.warning("CUDA TIDAK TERSEDIA pada runtime ini.")
+        return False
     except Exception as exc:
         LOG.warning("Informasi PyTorch/GPU tidak tersedia: %s", exc)
+        return False
+
+
+def require_cuda_for_job(cfg):
+    """Fail fast rather than silently running CUDA-dependent AI inference on CPU."""
+    backend = str(cfg.get("upscale", {}).get("backend", "realesrgan")).lower()
+    upscale_enabled = bool(cfg.get("upscale", {}).get("enabled", True))
+    temporal = cfg.get("temporal", {})
+    rife_enabled = bool(temporal.get("interpolation_enabled")) and str(
+        temporal.get("interpolation_backend", "")
+    ).lower() == "rife"
+    device = str(cfg.get("processing", {}).get("device", "auto")).lower()
+    needs_cuda = device == "cuda" and (
+        (upscale_enabled and backend == "realesrgan") or rife_enabled
+    )
+    if needs_cuda:
+        import torch
+        if not torch.cuda.is_available():
+            raise RuntimeError(
+                "CUDA diwajibkan oleh konfigurasi, tetapi torch.cuda.is_available()=False. "
+                "Pastikan Colab memakai runtime GPU (T4), bukan CPU: Runtime > Change runtime type > T4 GPU, "
+                "lalu mulai ulang sesi. Proses dihentikan agar tidak diam-diam berjalan lambat di CPU."
+            )
 
 
 def probe(path):
@@ -824,6 +850,7 @@ def main():
         os.environ["ANIME_ENHANCER_MODEL_DIR"] = str(model_dir)
         Path(model_dir).mkdir(parents=True, exist_ok=True)
     gpu_report()
+    require_cuda_for_job(cfg)
     if source.is_file():
         videos = [source]
     else:
