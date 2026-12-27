@@ -120,15 +120,27 @@ for name in ("source", "output", "profiles", "models", "log"):
     path = os.path.join(P["drive_base"], name)
     os.makedirs(path, exist_ok=True)
     print("[OK] Drive folder: " + path, flush=True)
+app = os.path.join(dest, "gradio_app.py")
+worker = os.path.join(dest, "anime_enhance.py")
+if not os.path.isfile(app) or not os.path.isfile(worker):
+    raise RuntimeError("File aplikasi/worker tidak ditemukan pada branch " + branch)
+subprocess.run([sys.executable, "-m", "py_compile", app, worker], check=True)
+print("[OK] Sintaks Gradio dan worker valid.", flush=True)
+tests = os.path.join(dest, "tests")
+if os.path.isdir(tests):
+    subprocess.run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests", "-v"],
+        cwd=dest, check=True
+    )
+    print("[OK] Unit tests worker lulus.", flush=True)
+else:
+    raise RuntimeError("Folder tests tidak ditemukan; aplikasi dibatalkan.")
 try:
     import gradio
     print("[OK] Gradio tersedia: " + gradio.__version__, flush=True)
 except Exception:
     subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gradio>=5,<6"], check=True)
 os.environ.pop("GITHUB_TOKEN", None)
-app = os.path.join(dest, "gradio_app.py")
-if not os.path.isfile(app):
-    raise RuntimeError("gradio_app.py belum ada pada branch " + branch)
 print("[INFO] Memulai Gradio. Link dan password akan muncul di bawah.", flush=True)
 os.execv(sys.executable, [sys.executable, app])
 '''
