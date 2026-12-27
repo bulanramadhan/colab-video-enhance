@@ -32,8 +32,18 @@ echo "[INFO] Memeriksa sesi Colab..."
 if ! timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
     if grep -Fq "[colab] Session '$SESSION_NAME' not found." "$STATUS_FILE"; then
         cat "$STATUS_FILE"
-        echo "[INFO] Membuat sesi Colab GPU T4..."
+        SESSION_MARKER="$HOME/.cache/colab-video-enhance/anime-enhance-gradio.created"
+        if [[ -f "$SESSION_MARKER" ]]; then
+            echo "[ERROR] Sesi pernah dibuat tetapi sekarang tidak terdaftar di CLI lokal."
+            echo "[SAFEGUARD] Tidak membuat runtime baru otomatis karena runtime lama mungkin masih hidup."
+            echo "[ACTION] Periksa daftar runtime di Google Colab. Hanya jika runtime lama benar-benar sudah dihentikan:"
+            echo "         rm -f '$SESSION_MARKER'"
+            exit 1
+        fi
+        echo "[INFO] Membuat sesi Colab GPU T4 pertama kali..."
         colab new -s "$SESSION_NAME" --gpu T4
+        mkdir -p "$(dirname "$SESSION_MARKER")"
+        : > "$SESSION_MARKER"
         ready=0
         for attempt in 1 2 3 4 5 6 7 8; do
             : >"$STATUS_FILE"
