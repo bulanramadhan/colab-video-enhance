@@ -101,9 +101,9 @@ def validate_config(cfg):
             raise ValueError(f"temporal.{key} harus berada pada rentang 0-1.")
 
 
-def run(cmd, label):
+def run(cmd, label, cwd=None, env=None):
     LOG.info("%s", label)
-    proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    proc = subprocess.run(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     if proc.returncode:
         tail = "\n".join(proc.stdout.splitlines()[-35:])
         raise RuntimeError(f"{label} gagal (exit {proc.returncode}).\n{tail}")
@@ -306,6 +306,7 @@ class Anime4KCPPBackend:
         if executable is None:
             raise RuntimeError("Executable ac_cli Anime4KCPP tidak ditemukan.")
         self.binary = executable
+        os.environ["LD_LIBRARY_PATH"] = str(self.binary.parent) + os.pathsep + os.environ.get("LD_LIBRARY_PATH", "")
         self.model = str(settings.get("model", "acnet-legacy-gan"))
         self.processor = str(settings.get("processor", "cpu"))
         self.device = int(settings.get("device_id", 0))
@@ -321,7 +322,7 @@ class Anime4KCPPBackend:
         cmd = [str(self.binary), "-i", str(source), "-o", str(target),
                "-m", self.model, "-p", self.processor, "-d", str(self.device),
                "-f", str(self.factor), "-t", str(self.threads)]
-        run(cmd, "Anime4KCPP inference")
+        run(cmd, "Anime4KCPP inference", cwd=str(self.binary.parent))
         result = cv2.imread(str(target), cv2.IMREAD_COLOR)
         target.unlink(missing_ok=True)
         if result is None:
@@ -366,7 +367,7 @@ class RealCUGANBackend:
             raise RuntimeError("Gagal menulis frame sementara untuk Real-CUGAN.")
         cmd = [str(self.binary), "-i", str(source), "-o", str(target), "-m", str(self.model_dir),
                "-s", str(self.scale), "-n", str(self.noise), "-t", str(self.tile), "-g", str(self.gpu)]
-        run(cmd, "Real-CUGAN inference")
+        run(cmd, "Real-CUGAN inference", cwd=str(self.binary.parent))
         result = cv2.imread(str(target), cv2.IMREAD_COLOR)
         target.unlink(missing_ok=True)
         if result is None:
@@ -555,7 +556,7 @@ def process_video(source, cfg):
                     rife_cmd.append("--fp16")
             except Exception:
                 pass
-            run(rife_cmd, "Interpolasi neural RIFE")
+            run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo))
             mux = ["ffmpeg", "-hide_banner", overwrite_flag, "-i", str(interpolated), "-i", str(source),
                    "-map", "0:v:0", "-map", "1:a?"]
             mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
