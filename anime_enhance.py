@@ -1114,6 +1114,8 @@ def process_video(source, cfg):
         raise RuntimeError(f"Backend interpolasi tidak dikenal: {interpolation_backend}")
     if interpolation and interpolation_backend == "rife" and abs(target_fps - round(target_fps)) > 0.001:
         raise ValueError("Backend RIFE memerlukan target_fps berupa bilangan bulat.")
+    if interpolation and interpolation_backend == "rife" and target_fps > info["fps"] + 0.01:
+        ensure_rife_backend(cfg)
     out_dir = Path(cfg["output"].get("directory") or source.parent)
     out_dir.mkdir(parents=True, exist_ok=True)
     suffix = cfg["output"].get("suffix", "_enhanced")
@@ -1395,8 +1397,6 @@ def main():
     if not os.path.ismount("/content/drive"):
         raise RuntimeError("Google Drive belum ter-mount.")
     require_tools()
-    if cfg["temporal"].get("interpolation_enabled") and str(cfg["temporal"].get("interpolation_backend", "")).lower() == "rife":
-        ensure_rife_backend(cfg)
     runtime = cfg.get("runtime", {})
     model_dir = runtime.get("model_dir")
     if model_dir:
