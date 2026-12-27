@@ -1094,13 +1094,28 @@ def process_video_pipe(source, cfg, info, backend, output, partial_output, backe
 
 
 def source_meets_target(info, target):
-    """Return true when super-resolution would not enlarge the fitted source."""
+    """Return true when fitting the source to the target would not enlarge it."""
     target_width = int(target["width"])
     target_height = int(target["height"])
     if target.get("preserve_aspect_ratio", True):
         scale = min(target_width / info["width"], target_height / info["height"])
         return scale <= 1.0
     return info["width"] >= target_width and info["height"] >= target_height
+
+
+def should_skip_upscale(info, target):
+    """Skip SR only when the source is strictly larger than the requested canvas.
+
+    At an exact source-size target, Real-ESRGAN is still useful as a restoration
+    pass: it reconstructs at higher internal resolution and the pipeline then
+    downsamples back to the requested native dimensions.
+    """
+    return (
+        source_meets_target(info, target)
+        and info["width"] >= int(target["width"])
+        and info["height"] >= int(target["height"])
+        and (info["width"] > int(target["width"]) or info["height"] > int(target["height"]))
+    )
 
 
 def process_video(source, cfg):
@@ -1136,7 +1151,8 @@ def process_video(source, cfg):
         int(target["height"]) / info["height"],
     )
     already_meets_target = source_meets_target(info, target)
-    if upscale_settings.get("enabled", True) and already_meets_target:
+    skip_upscale = should_skip_upscale(info, target)
+    if upscale_settings.get("enabled", True) and skip_upscale:
         LOG.info(
             "AI upscaling dilewati: sumber %dx%d sudah memenuhi/melebihi target %dx%d "
             "(skala fit %.3fx).",
