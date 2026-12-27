@@ -245,7 +245,7 @@ class RealESRGANBackend:
         weight_dir.mkdir(parents=True, exist_ok=True)
         weight = weight_dir / (model_name + ".pth")
         if not weight.exists() or weight.stat().st_size < 1_000_000:
-            url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.5.0/RealESRGAN_x4plus_anime_6B.pth"
+            url = "https://github.com/xinntao/Real-ESRGAN/releases/download/v0.2.2.4/RealESRGAN_x4plus_anime_6B.pth"
             temporary = weight.with_suffix(".pth.part")
             temporary.unlink(missing_ok=True)
             run(["wget", "-q", "--show-progress", "-O", str(temporary), url], "Mengunduh bobot Real-ESRGAN anime")
