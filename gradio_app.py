@@ -914,7 +914,7 @@ def make_app():
 
             with gr.Tab("Enhancement", id="enhance"):
                 gr.Markdown("### Pengaturan enhancement")
-                gr.Markdown("Model AI: **Real-ESRGAN realesr-animevideov3** (SRVGG compact, CUDA FP16 + batch). "
+                gr.Markdown("Pilih model Real-ESRGAN sesuai kebutuhan. **AnimeVideoV3** direkomendasikan untuk video anime; **x4plus Anime** adalah model anime general yang lebih berat. "
                             "Nilai awal resolusi dan FPS otomatis mengikuti video sumber.")
                 with gr.Row():
                     preset = gr.Radio(["Cepat", "Seimbang", "Bagus"], value="Cepat", label="Preset kualitas")
