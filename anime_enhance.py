@@ -551,7 +551,6 @@ def process_video(source, cfg):
         preset = str(cfg["output"].get("preset", "slow"))
         crf = str(cfg["output"].get("crf", 18))
         pixel_format = str(cfg["output"].get("pixel_format", "yuv420p"))
-        overwrite_flag = "-y" if cfg["output"].get("overwrite") else "-n"
         audio_args = (["-c:a", "copy"] if cfg["output"].get("audio_mode", "copy") == "copy"
                       else ["-c:a", cfg["output"].get("audio_codec", "aac"), "-b:a", cfg["output"].get("audio_bitrate", "192k")])
         subtitle_args = []
@@ -597,7 +596,7 @@ def process_video(source, cfg):
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
                 mux += ["-map", "1:s?", "-c:s", "mov_text" if container.lower() == "mp4" else "copy"]
-            mux += ["-shortest"] + faststart_args + [str(partial_output)]
+            mux += faststart_args + [str(partial_output)]
             run(mux, "Mux hasil RIFE dengan audio/subtitle asli")
             LOG.info("Interpolasi neural RIFE: %.3f -> %.3f FPS", fps, target_fps)
         else:
@@ -612,7 +611,7 @@ def process_video(source, cfg):
             else:
                 LOG.info("FPS output dipertahankan: %.3f", fps)
             cmd += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
-            cmd += audio_args + subtitle_args + ["-shortest"] + faststart_args + [str(partial_output)]
+            cmd += audio_args + subtitle_args + faststart_args + [str(partial_output)]
             run(cmd, "Menyusun video dan mempertahankan audio")
         if not partial_output.is_file() or partial_output.stat().st_size < 1024:
             raise RuntimeError("File output sementara tidak terbentuk atau ukurannya tidak valid.")
