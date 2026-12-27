@@ -59,6 +59,15 @@ def load_config(args):
             profile_file = profile_name if str(profile_name).endswith(".json") else profile_name + ".json"
             if not profile_path.is_file():
                 profile_root = Path(runtime_config.get("runtime", {}).get("profile_dir", ""))
+                if not profile_root.exists():
+                    if str(profile_root).startswith("/content/drive/My Drive"):
+                        alternative = Path(str(profile_root).replace("/content/drive/My Drive", "/content/drive/MyDrive", 1))
+                        if alternative.exists() or Path("/content/drive/MyDrive").exists():
+                            profile_root = alternative
+                    elif str(profile_root).startswith("/content/drive/MyDrive"):
+                        alternative = Path(str(profile_root).replace("/content/drive/MyDrive", "/content/drive/My Drive", 1))
+                        if alternative.exists() or Path("/content/drive/My Drive").exists():
+                            profile_root = alternative
                 profile_path = profile_root / profile_file
             if not profile_path.is_file():
                 profile_path = Path(__file__).parent / "profiles" / "custom" / profile_file
