@@ -1,0 +1,147 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -Eeuo pipefail
+
+SESSION_NAME="anime-enhance"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="$SCRIPT_DIR/.env"
+TMP_DIR="$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/anime-enhance.XXXXXX")"
+CONFIG_FILE="$TMP_DIR/config.json"
+WRAPPER_FILE="$TMP_DIR/colab_bootstrap.py"
+OUTPUT_FILE="$TMP_DIR/colab_output.txt"
+DEFAULT_FOLDER="/content/drive/My Drive/Anime"
+
+cleanup() { [[ -n "${TMP_DIR:-}" && -d "$TMP_DIR" ]] && rm -rf "$TMP_DIR"; }
+trap cleanup EXIT
+
+run_visible() {
+    if command -v script >/dev/null 2>&1; then
+        local line
+        printf -v line '%q ' "$@"
+        script -q -e -c "$line" /dev/null
+    else
+        "$@"
+    fi
+}
+
+for command_name in colab python; do
+    command -v "$command_name" >/dev/null 2>&1 || { echo "[ERROR] Perintah $command_name tidak ditemukan."; exit 1; }
+done
+
+[[ -f "$ENV_FILE" ]] || { echo "[ERROR] .env tidak ditemukan. Salin .env.example menjadi .env."; exit 1; }
+chmod 600 "$ENV_FILE" 2>/dev/null || true
+set -a
+# shellcheck disable=SC1090
+source "$ENV_FILE"
+set +a
+
+GITHUB_REPO="${GITHUB_REPO:-https://github.com/bulanramadhan/colab-video-enhance.git}"
+GITHUB_BRANCH="${GITHUB_BRANCH:-main}"
+COLAB_REPO_DIR="${COLAB_REPO_DIR:-/content/colab-video-enhance}"
+DRIVE_SOURCE="${DRIVE_SOURCE:-$DEFAULT_FOLDER}"
+DRIVE_OUTPUT="${DRIVE_OUTPUT:-$DEFAULT_FOLDER/Enhanced}"
+DEFAULT_CONFIG="${DEFAULT_CONFIG:-config/default.json}"
+
+echo "============================================================"
+echo "          ANIME VIDEO ENHANCEMENT - COLAB"
+echo "============================================================"
+echo "[INFO] Repository : $GITHUB_REPO"
+echo "[INFO] Branch     : $GITHUB_BRANCH"
+echo "[INFO] Session    : $SESSION_NAME"
+
+if ! colab status -s "$SESSION_NAME"; then
+    echo "[INFO] Membuat Colab session..."
+    run_visible colab new -s "$SESSION_NAME" || { echo "[ERROR] Gagal membuat session."; exit 1; }
+fi
+
+cat > "$TMP_DIR/check_drive.py" <<'PY'
+import os
+print("DRIVE_MOUNTED=" + ("1" if os.path.ismount("/content/drive") else "0"), flush=True)
+PY
+
+if ! colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" >"$OUTPUT_FILE" 2>&1; then
+    cat "$OUTPUT_FILE"; echo "[ERROR] Tidak dapat memeriksa Colab Drive."; exit 1
+fi
+
+if ! grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"; then
+    echo "[INFO] Google Drive belum ter-mount. Ikuti autentikasi yang ditampilkan."
+    run_visible colab drivemount -s "$SESSION_NAME" || { echo "[ERROR] Mount Drive gagal."; exit 1; }
+    if ! colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" >"$OUTPUT_FILE" 2>&1 || ! grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"; then
+        cat "$OUTPUT_FILE"; echo "[ERROR] Verifikasi mount Drive gagal."; exit 1
+    fi
+fi
+echo "[OK] Google Drive siap."
+
+read -r -p "Video/folder sumber [$DRIVE_SOURCE]: " INPUT_PATH
+INPUT_PATH="${INPUT_PATH:-$DRIVE_SOURCE}"
+read -r -p "Folder output [$DRIVE_OUTPUT]: " OUTPUT_PATH
+OUTPUT_PATH="${OUTPUT_PATH:-$DRIVE_OUTPUT}"
+read -r -p "Config JSON lokal (kosong = default): " CONFIG_OVERRIDE
+CONFIG_PATH="${CONFIG_OVERRIDE:-$SCRIPT_DIR/$DEFAULT_CONFIG}"
+[[ -f "$CONFIG_PATH" ]] || { echo "[ERROR] Config tidak ditemukan: $CONFIG_PATH"; exit 1; }
+
+python - "$CONFIG_FILE" "$CONFIG_PATH" "$INPUT_PATH" "$OUTPUT_PATH" <<'PY'
+import json, sys
+out, cfg, source, dest = sys.argv[1:]
+with open(cfg, encoding="utf-8") as f: data = json.load(f)
+data.setdefault("input", {})["path"] = source
+data.setdefault("output", {})["directory"] = dest
+with open(out, "w", encoding="utf-8") as f: json.dump(data, f, ensure_ascii=False)
+print("[OK] Konfigurasi proses disiapkan.")
+PY
+
+# Token is converted to a temporary HTTP Authorization header locally.
+# The token is never placed in a remote URL, .git/config, or console output.
+python - "$WRAPPER_FILE" "$CONFIG_FILE" "$GITHUB_REPO" "$GITHUB_BRANCH" "$COLAB_REPO_DIR" "${GITHUB_TOKEN:-}" <<'PY'
+import base64, json, sys
+wrapper, config_path, repo, branch, repo_dir, token = sys.argv[1:]
+with open(config_path, encoding="utf-8") as f: config = json.load(f)
+header = ""
+if token:
+    raw = base64.b64encode(("x-access-token:" + token).encode()).decode()
+    header = "AUTHORIZATION: basic " + raw
+payload = {"repo": repo, "branch": branch, "repo_dir": repo_dir, "header": header, "config": config}
+bootstrap = r'''
+import json, os, subprocess, sys
+P = json.loads(__PAYLOAD__)
+repo, branch, dest, header = P["repo"], P["branch"], P["repo_dir"], P["header"]
+def git(args):
+    cmd = ["git"]
+    if header:
+        cmd += ["-c", "http.extraheader=" + header]
+    cmd += args
+    subprocess.run(cmd, check=True)
+os.makedirs(os.path.dirname(dest), exist_ok=True)
+if os.path.isdir(os.path.join(dest, ".git")):
+    remote = subprocess.check_output(["git", "-C", dest, "remote", "get-url", "origin"], text=True).strip()
+    if remote.rstrip("/") != repo.rstrip("/"):
+        raise RuntimeError("Direktori Colab sudah berisi repository berbeda: " + dest)
+    dirty = subprocess.check_output(["git", "-C", dest, "status", "--porcelain"], text=True).strip()
+    if dirty:
+        raise RuntimeError("Repository Colab memiliki perubahan lokal; hentikan agar tidak menimpa perubahan.")
+    git(["-C", dest, "fetch", "--prune", "origin", branch])
+    subprocess.run(["git", "-C", dest, "checkout", branch], check=True)
+    subprocess.run(["git", "-C", dest, "merge", "--ff-only", "FETCH_HEAD"], check=True)
+else:
+    if os.path.exists(dest) and os.listdir(dest):
+        raise RuntimeError("Folder tujuan clone sudah ada dan tidak kosong: " + dest)
+    git(["clone", "--branch", branch, "--single-branch", repo, dest])
+print("[OK] Source repository siap.", flush=True)
+# Ensure no credential header is inherited by the actual worker.
+P["config"]["runtime"] = {"repo_dir": dest}
+os.environ.pop("GITHUB_TOKEN", None)
+worker = os.path.join(dest, "anime_enhance.py")
+subprocess.run([sys.executable, worker, "--config-json", json.dumps(P["config"])], check=True)
+'''
+bootstrap = bootstrap.replace("__PAYLOAD__", repr(json.dumps(payload)))
+with open(wrapper, "w", encoding="utf-8") as f: f.write(bootstrap)
+print("[OK] Colab bootstrap wrapper dibuat.")
+PY
+
+echo "[INFO] Menjalankan enhancement di Colab (timeout unlimited)..."
+if run_visible colab exec -s "$SESSION_NAME" -f "$WRAPPER_FILE" --timeout 0; then
+    echo "[OK] Proses Colab selesai."
+else
+    status=$?
+    echo "[ERROR] Proses Colab gagal (exit $status)."
+    exit "$status"
+fi
