@@ -205,6 +205,10 @@ os.makedirs(P["output_dir"], exist_ok=True)
 os.makedirs(P["log_dir"], exist_ok=True)
 server_log = os.path.join(P["log_dir"], "gradio-server.log")
 pid_file = os.path.join(P["log_dir"], "gradio-server.pid")
+commit_file = os.path.join(P["log_dir"], "gradio-server.commit")
+current_commit = subprocess.check_output(
+    ["git", "-C", dest, "rev-parse", "--short", "HEAD"], text=True
+).strip()
 def show_access_info(wait_seconds=120):
     import re, time
     deadline = time.time() + wait_seconds
@@ -252,17 +256,59 @@ def follow_server_log(server_pid):
                 time.sleep(0.5)
     except KeyboardInterrupt:
         print("[INFO] Terminal dilepas. Proses Gradio tetap berjalan di Colab.", flush=True)
-# Reuse a live server instead of launching a duplicate after Termux reconnects.
+# Reuse an unchanged server. Restart an old UI revision only while no job is active.
 try:
     old_pid = int(open(pid_file, encoding="utf-8").read().strip())
     os.kill(old_pid, 0)
     cmdline = open("/proc/" + str(old_pid) + "/cmdline", "rb").read().decode("utf-8", "replace")
     if app in cmdline:
-        print("[OK] Gradio sudah berjalan sebagai proses mandiri. PID=" + str(old_pid), flush=True)
-        print("[INFO] Log persisten: " + server_log, flush=True)
-        show_access_info()
-        follow_server_log(old_pid)
-        raise SystemExit(0)
+        try:
+            running_commit = open(commit_file, encoding="utf-8").read().strip()
+        except OSError:
+            running_commit = ""
+        if running_commit == current_commit:
+            print("[OK] Gradio sudah berjalan pada commit " + current_commit + ". PID=" + str(old_pid), flush=True)
+            print("[INFO] Log persisten: " + server_log, flush=True)
+            show_access_info()
+            follow_server_log(old_pid)
+            raise SystemExit(0)
+        active = False
+        try:
+            state_path = os.path.join(P["log_dir"], "gradio-job-state.json")
+            state = json.load(open(state_path, encoding="utf-8"))
+            status = str(state.get("status", "")).lower()
+            active = any(marker in status for marker in (
+                "memproses", "menyiapkan worker", "interpolasi rife",
+                "finalisasi audio/video", "permintaan stop",
+            ))
+        except (OSError, ValueError, TypeError):
+            pass
+        try:
+            import sqlite3
+            db_path = os.environ.get("ANIME_ENHANCE_DB_PATH", "/content/anime-enhance-state/jobs.sqlite3")
+            if os.path.isfile(db_path):
+                with sqlite3.connect(db_path, timeout=5) as db:
+                    active = active or db.execute(
+                        "SELECT 1 FROM jobs WHERE status='running' LIMIT 1"
+                    ).fetchone() is not None
+        except sqlite3.Error:
+            active = True
+        if active:
+            raise RuntimeError(
+                "Versi UI baru tersedia (" + current_commit + "), tetapi job masih aktif. "
+                "Server lama dipertahankan agar proses tidak terputus. Tunggu job selesai, lalu jalankan ulang controller."
+            )
+        print("[INFO] Memperbarui server Gradio dari commit " + (running_commit or "lama/tidak diketahui") + " ke " + current_commit, flush=True)
+        os.kill(old_pid, 15)
+        for attempt in range(20):
+            try:
+                os.kill(old_pid, 0)
+            except OSError:
+                break
+            time.sleep(0.5)
+        else:
+            os.kill(old_pid, 9)
+            time.sleep(1)
 except (OSError, ValueError, ProcessLookupError):
     pass
 with open(server_log, "a", encoding="utf-8", buffering=1) as server_stream:
@@ -282,6 +328,10 @@ if process.poll() is not None:
         tail = stream.readlines()[-60:]
     raise RuntimeError("Gradio gagal start (exit " + str(process.returncode) + "):\\n" + "".join(tail))
 print("[OK] Gradio berjalan mandiri. PID=" + str(process.pid), flush=True)
+with open(commit_file + ".tmp", "w", encoding="utf-8") as stream:
+    stream.write(current_commit)
+os.replace(commit_file + ".tmp", commit_file)
+print("[INFO] Server commit: " + current_commit, flush=True)
 print("[INFO] Server log: " + server_log, flush=True)
 show_access_info()
 follow_server_log(process.pid)
