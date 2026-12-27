@@ -233,7 +233,7 @@ def apply_profile_to_controls(name: str, preset: str):
     if not name or name == "(Tanpa profil)":
         values = (*preset_values(preset), 20, 2, True, True)
         notice = "Tanpa profil. Menggunakan preset dan nilai web yang terlihat."
-        return (*values, notice)
+        return (*values[:4], "AnimeVideoV3 (khusus video anime)", *values[4:], notice)
     config = deep_merge(load_default_config(), load_profile(name))
     target = config.get("target", {})
     upscale = config.get("upscale", {})
@@ -258,7 +258,8 @@ def apply_profile_to_controls(name: str, preset: str):
         bool(upscale.get("half_precision", True)),
         bool(target.get("preserve_aspect_ratio", True)),
     )
-    return (*values, f"Profil '{name}' dimuat ke kontrol. Perubahan web setelah ini menjadi nilai akhir.")
+    model_choice = "AnimeVideoV3 (khusus video anime)" if upscale.get("model", "realesr-animevideov3") == "realesr-animevideov3" else "Real-ESRGAN x4plus Anime"
+    return (*values[:4], model_choice, *values[4:], f"Profil '{name}' dimuat ke kontrol. Perubahan web setelah ini menjadi nilai akhir.")
 
 
 def refresh_video_choices():
@@ -272,7 +273,7 @@ def refresh_profile_choices():
 
 
 def preview_video(
-    filename, preset, profile_name, width, height, fps, enable_upscale,
+    filename, preset, profile_name, width, height, fps, enable_upscale, model_choice,
     enable_interpolation, denoise, sharpen, detail, line_art,
     temporal_denoise, temporal_consistency, codec, crf, batch_size,
     fp16, preserve_aspect,
@@ -296,7 +297,7 @@ def preview_video(
             raise gr.Error("Pilih video dari folder source terlebih dahulu.")
         config, source = build_job_config(
             filename, preset, profile_name, width, height, fps,
-            enable_upscale, enable_interpolation, denoise, sharpen,
+            enable_upscale, model_choice, enable_interpolation, denoise, sharpen,
             detail, line_art, temporal_denoise, temporal_consistency,
             codec, crf, batch_size, fp16, preserve_aspect,
         )
@@ -383,6 +384,7 @@ def build_job_config(
     height: int,
     fps: float,
     enable_upscale: bool,
+    model_choice: str,
     enable_interpolation: bool,
     denoise: float,
     sharpen: float,
@@ -424,7 +426,7 @@ def build_job_config(
     config.setdefault("upscale", {}).update(
         enabled=bool(enable_upscale),
         backend="realesrgan",
-        model="realesr-animevideov3",
+        model=("realesr-animevideov3" if model_choice == "AnimeVideoV3 (khusus video anime)" else "RealESRGAN_x4plus_anime_6B"),
         scale=2,
         batch_size=int(batch_size),
         half_precision=bool(fp16),
@@ -475,7 +477,7 @@ def request_stop():
 
 
 def _run_job_background(
-    filename, preset, profile_name, width, height, fps, enable_upscale,
+    filename, preset, profile_name, width, height, fps, enable_upscale, model_choice,
     enable_interpolation, denoise, sharpen, detail, line_art,
     temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect,
     config_override: dict | None = None,
@@ -494,7 +496,7 @@ def _run_job_background(
         if config_override is None:
             config, source = build_job_config(
                 filename, preset, profile_name, width, height, fps,
-                enable_upscale, enable_interpolation, denoise, sharpen,
+                enable_upscale, model_choice, enable_interpolation, denoise, sharpen,
                 detail, line_art, temporal_denoise, temporal_consistency,
                 codec, crf, batch_size, fp16, preserve_aspect,
             )
@@ -721,7 +723,7 @@ def start_queue_worker():
 
 
 def save_profile(
-    name, preset, width, height, fps, enable_upscale, enable_interpolation,
+    name, preset, width, height, fps, enable_upscale, model_choice, enable_interpolation,
     denoise, sharpen, detail, line_art, temporal_denoise, temporal_consistency,
     codec, crf, batch_size, fp16, preserve_aspect,
 ):
@@ -735,7 +737,7 @@ def save_profile(
         },
         "upscale": {
             "enabled": bool(enable_upscale), "backend": "realesrgan",
-            "model": "realesr-animevideov3", "scale": 2,
+            "model": ("realesr-animevideov3" if model_choice == "AnimeVideoV3 (khusus video anime)" else "RealESRGAN_x4plus_anime_6B"), "scale": 2,
             "batch_size": int(batch_size), "half_precision": bool(fp16),
         },
         "image": {
@@ -930,7 +932,13 @@ def make_app():
                     show_progress="hidden",
                 )
                 with gr.Row():
-                    enable_upscale = gr.Checkbox(value=True, label="AI upscaling (Real-ESRGAN CUDA)")
+                    enable_upscale = gr.Checkbox(value=True, label="Aktifkan AI upscaling (CUDA)")
+                    model_choice = gr.Dropdown(
+                        choices=["AnimeVideoV3 (khusus video anime)", "Real-ESRGAN x4plus Anime"],
+                        value="AnimeVideoV3 (khusus video anime)",
+                        label="Model AI Real-ESRGAN",
+                        info="AnimeVideoV3 lebih ringan untuk video anime; x4plus Anime memakai model anime general yang lebih berat.",
+                    )
                     enable_interpolation = gr.Checkbox(value=False, label="Interpolasi RIFE (CUDA)")
                     preserve_aspect = gr.Checkbox(value=True, label="Pertahankan rasio aspek")
                 with gr.Accordion("Pengaturan lanjutan", open=False):
@@ -961,7 +969,7 @@ def make_app():
                 profile.change(
                     apply_profile_to_controls,
                     inputs=[profile, preset],
-                    outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                    outputs=[width, height, fps, enable_upscale, model_choice, enable_interpolation,
                              denoise, sharpen, detail, line_art, temporal_denoise,
                              temporal_consistency, codec, crf, batch_size, fp16,
                              preserve_aspect, profile_notice],
@@ -969,13 +977,13 @@ def make_app():
                 preset.change(
                     apply_preset_for_video,
                     inputs=[preset, video],
-                    outputs=[width, height, fps, enable_upscale, enable_interpolation,
+                    outputs=[width, height, fps, enable_upscale, model_choice, enable_interpolation,
                              denoise, sharpen, detail, line_art, temporal_denoise,
                              temporal_consistency, codec, profile_notice],
                 )
                 preview_button.click(
                     preview_video,
-                    inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                    inputs=[video, preset, profile, width, height, fps, enable_upscale, model_choice,
                             enable_interpolation, denoise, sharpen, detail, line_art,
                             temporal_denoise, temporal_consistency, codec, crf,
                             batch_size, fp16, preserve_aspect],
@@ -984,7 +992,7 @@ def make_app():
                 )
                 start_button.click(
                     run_job,
-                    inputs=[video, preset, profile, width, height, fps, enable_upscale,
+                    inputs=[video, preset, profile, width, height, fps, enable_upscale, model_choice,
                             enable_interpolation, denoise, sharpen, detail, line_art,
                             temporal_denoise, temporal_consistency, codec, crf,
                             batch_size, fp16, preserve_aspect],
@@ -1033,7 +1041,7 @@ def make_app():
                 refresh_profile_button.click(refresh_profile_choices, outputs=profile)
                 save_profile_button.click(
                     save_profile,
-                    inputs=[profile_name, preset, width, height, fps, enable_upscale,
+                    inputs=[profile_name, preset, width, height, fps, enable_upscale, model_choice,
                             enable_interpolation, denoise, sharpen, detail, line_art,
                             temporal_denoise, temporal_consistency, codec, crf, batch_size,
                             fp16, preserve_aspect],
