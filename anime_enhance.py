@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Colab worker for configurable anime video enhancement.
 
-AI upscaling uses the Real-ESRGAN Python API when enabled. Motion-compensated frame
-interpolation can use FFmpeg minterpolate; neural RIFE remains a future backend.
+AI upscaling can use Real-ESRGAN, Real-CUGAN, or Anime4KCPP. Frame interpolation
+supports FFmpeg minterpolate and the neural ECCV2022-RIFE pipeline.
 """
 from __future__ import annotations
 
