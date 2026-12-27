@@ -98,6 +98,10 @@ def validate_config(cfg):
         raise ValueError("output.audio_mode harus 'copy' atau 'encode'.")
     if cfg["processing"].get("device", "auto") not in ("auto", "cuda", "cpu"):
         raise ValueError("processing.device harus auto, cuda, atau cpu.")
+    for key in ("contrast", "saturation", "gamma"):
+        value = float(cfg["image"].get(key, 1))
+        if value <= 0 or value > 4:
+            raise ValueError(f"image.{key} harus lebih besar dari 0 dan maksimal 4.")
     for key in ("temporal_denoise_strength", "temporal_consistency_strength"):
         value = float(cfg["temporal"].get(key, 0))
         if not 0 <= value <= 1:
@@ -171,12 +175,12 @@ def ensure_rife_backend(cfg):
         import moviepy.editor  # noqa: F401
     except ImportError:
         LOG.info("Memasang dependensi video RIFE tanpa mengubah Torch/NumPy...")
-        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video", "moviepy==1.0.3"], check=True)
+        subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown", "scikit-video"], check=True)
     if not list(model_dir.rglob("*.pkl")):
         LOG.info("Mengunduh model pretrained RIFE resmi ke cache Google Drive...")
         subprocess.run([sys.executable, "-m", "pip", "install", "--quiet", "gdown"], check=True)
         archive = model_dir / "rife-models.zip"
-        run(["gdown", "--id", "1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE")
+        run(["gdown", "--fuzzy", "https://drive.google.com/uc?id=1APIzVeI-4ZZCEuIRE1m6WYfSCaOsi_7_", "-O", str(archive)], "Mengunduh model pretrained RIFE")
         import zipfile
         with zipfile.ZipFile(archive) as zf:
             zf.extractall(model_dir)
@@ -572,7 +576,7 @@ def process_video(source, cfg):
                 pass
             run(rife_cmd, "Interpolasi neural RIFE", cwd=str(rife_repo))
             mux = ["ffmpeg", "-hide_banner", overwrite_flag, "-i", str(interpolated), "-i", str(source),
-                   "-map", "0:v:0", "-map", "1:a?"]
+                   "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"]
             mux += ["-c:v", video_codec, "-preset", preset, "-crf", crf, "-pix_fmt", pixel_format]
             mux += audio_args
             if cfg["output"].get("keep_subtitles", False):
@@ -583,7 +587,7 @@ def process_video(source, cfg):
         else:
             cmd = ["ffmpeg", "-hide_banner", overwrite_flag, "-framerate", f"{fps:.8f}",
                    "-i", str(frames_out / "%08d.png"), "-i", str(source),
-                   "-map", "0:v:0", "-map", "1:a?"]
+                   "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1"]
             if interpolation and target_fps > fps + 0.01:
                 vf = (f"minterpolate=fps={target_fps:g}:mi_mode=mci:"
                       "mc_mode=aobmc:me_mode=bidir:vsbmc=1")
