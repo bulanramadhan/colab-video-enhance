@@ -160,7 +160,25 @@ if os.path.isdir(tests):
     print("[OK] Unit tests worker lulus.", flush=True)
 else:
     raise RuntimeError("Folder tests tidak ditemukan; preflight dibatalkan.")
-subprocess.run([sys.executable, worker, "--config-json", json.dumps(P["config"])], cwd=dest, check=True)
+worker_cmd = [sys.executable, worker, "--config-json", json.dumps(P["config"])]
+worker_proc = subprocess.Popen(
+    worker_cmd, cwd=dest, stdout=subprocess.PIPE,
+    stderr=subprocess.STDOUT, text=True, bufsize=1
+)
+worker_tail = []
+assert worker_proc.stdout is not None
+for worker_line in worker_proc.stdout:
+    print(worker_line, end="", flush=True)
+    worker_tail.append(worker_line.rstrip())
+    if len(worker_tail) > 100:
+        worker_tail.pop(0)
+worker_code = worker_proc.wait()
+if worker_code:
+    detail = "\\n".join(worker_tail)
+    raise RuntimeError(
+        "Enhancement worker gagal (exit " + str(worker_code) + "). "
+        "Pesan error worker ada di output di atas.\n" + detail
+    )
 '''
 bootstrap = bootstrap.replace("__PAYLOAD__", repr(json.dumps(payload)))
 with open(wrapper, "w", encoding="utf-8") as f: f.write(bootstrap)
