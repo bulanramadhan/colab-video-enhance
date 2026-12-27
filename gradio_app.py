@@ -383,7 +383,7 @@ def request_stop():
     return "Tidak ada job yang sedang berjalan."
 
 
-def run_job(
+def _run_job_background(
     filename, preset, profile_name, width, height, fps, enable_upscale,
     enable_interpolation, denoise, sharpen, detail, line_art,
     temporal_denoise, temporal_consistency, codec, crf, batch_size, fp16, preserve_aspect,
@@ -391,7 +391,6 @@ def run_job(
     global ACTIVE_PROCESS
     if not JOB_LOCK.acquire(blocking=False):
         save_job_state("Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.")
-        yield "Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.", None
         return
 
     STOP_REQUESTED.clear()
@@ -455,7 +454,6 @@ def run_job(
                 if STOP_REQUESTED.is_set():
                     status = "Permintaan Stop diterima..."
                 save_job_state(status, progress, eta, "\n".join(log_lines))
-                yield status, progress, eta, "\n".join(log_lines), None
             return_code = process.wait()
             with STATE_LOCK:
                 ACTIVE_PROCESS = None
@@ -465,13 +463,11 @@ def run_job(
                 eta = "Dihentikan"
                 log("Job dihentikan.")
                 save_job_state(status, progress, eta, "\n".join(log_lines))
-                yield status, progress, eta, "\n".join(log_lines), None
                 return
             if return_code != 0:
                 status = f"Job gagal (exit {return_code})."
                 log(status)
                 save_job_state(status, progress, eta, "\n".join(log_lines))
-                yield status, progress, eta, "\n".join(log_lines), None
                 return
         elapsed = time.monotonic() - started
         if not output_path.is_file():
@@ -487,22 +483,32 @@ def run_job(
             status = f"Selesai dalam {elapsed / 60:.1f} menit. Output tersimpan di Drive."
             log(f"Job selesai: {output_path} | durasi proses {elapsed:.1f}s")
             save_job_state(status, 100, "00:00:00", "\n".join(log_lines), str(output_path))
-            yield status, 100, "00:00:00", "\n".join(log_lines), str(output_path)
         else:
             status = "Worker selesai tetapi file output tidak ditemukan."
             log(status)
             save_job_state(status, progress, "—", "\n".join(log_lines))
-            yield status, progress, "—", "\n".join(log_lines), None
     except Exception as exc:
         message = f"ERROR: {type(exc).__name__}: {exc}"
         log(message)
         log_lines.append(message)
         save_job_state(message, 0, "—", "\n".join(log_lines))
-        yield message, 0, "—", "\n".join(log_lines), None
     finally:
         with STATE_LOCK:
             ACTIVE_PROCESS = None
         JOB_LOCK.release()
+
+
+def run_job(*args):
+    """Stream persisted state while a detached worker thread owns the subprocess."""
+    if JOB_LOCK.locked():
+        yield "Job lain masih berjalan. Tunggu sampai selesai.", 0, "—", "Job aktif; permintaan baru ditolak.", None
+        return
+    worker = threading.Thread(target=_run_job_background, args=args, daemon=True, name="anime-enhancement-job")
+    worker.start()
+    while worker.is_alive():
+        yield poll_job_state()
+        time.sleep(1.0)
+    yield poll_job_state()
 
 
 def save_profile(
