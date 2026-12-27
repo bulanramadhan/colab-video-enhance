@@ -116,9 +116,30 @@ if os.path.isdir(os.path.join(dest, ".git")):
     remote = subprocess.check_output(["git", "-C", dest, "remote", "get-url", "origin"], text=True).strip()
     if remote.rstrip("/") != repo.rstrip("/"):
         raise RuntimeError("Folder repository Colab menunjuk ke remote berbeda.")
-    dirty = subprocess.check_output(["git", "-C", dest, "status", "--porcelain"], text=True).strip()
+    # py_compile and unittest create disposable Python bytecode caches inside
+    # the checkout. Remove only those generated cache files before checking
+    # for real local edits; never discard modified source or user data.
+    import shutil
+    for root, dirs, files in os.walk(dest):
+        dirs[:] = [name for name in dirs if name != ".git"]
+        if "__pycache__" in dirs:
+            shutil.rmtree(os.path.join(root, "__pycache__"), ignore_errors=True)
+            dirs.remove("__pycache__")
+        for name in files:
+            if name.endswith(".pyc"):
+                try:
+                    os.remove(os.path.join(root, name))
+                except FileNotFoundError:
+                    pass
+    dirty = subprocess.check_output(
+        ["git", "-C", dest, "status", "--porcelain", "--untracked-files=all"],
+        text=True
+    ).strip()
     if dirty:
-        raise RuntimeError("Working tree Colab tidak bersih; source tidak akan ditimpa.")
+        raise RuntimeError(
+            "Ada perubahan lokal selain cache Python; tidak ada file yang dihapus. "
+            "Periksa perubahan berikut sebelum sinkronisasi:\\n" + dirty
+        )
     # A --single-branch clone may have only refs/remotes/origin/main.
     # Fetch an explicit refspec so origin/gradio-ui is created locally.
     git(["-C", dest, "fetch", "--prune", "origin",
