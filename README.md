@@ -20,7 +20,7 @@ Implementation and automated preflight tests are committed. The first full Colab
 | Custom JSON config and named Drive profiles | Implemented; profile values override base config while job paths remain protected | Needs run verification |
 | 1080p target and aspect-ratio preservation without crop | Implemented; letterbox/pillarbox when aspect ratios differ | Needs visual audit |
 | Real-ESRGAN anime 4x upscaler | Python adapter, pinned package bootstrap, Drive weight cache | Colab/Torch compatibility needs verification |
-| Real-CUGAN ncnn-vulkan backend | Linux release bootstrap, model bundle cache, configurable Vulkan device | Requires a working Vulkan runtime; needs execution verification |
+| Real-CUGAN ncnn-vulkan backend | Linux release bootstrap, persistent model bundle, batch frame processing, CPU (`gpu_id=-1`) or Vulkan GPU | Execution needs verification on the selected device |
 | Anime4KCPP v3.2 image backend | CPU CLI built from source once and cached on Drive | Colab build/model availability needs verification |
 | Denoise, edge-aware line enhancement, sharpening/detail and color controls | OpenCV frame filters | Visual tuning needed |
 | 120 FPS optical-flow interpolation | FFmpeg `minterpolate` | Implemented; slower than neural interpolation |
@@ -47,7 +47,7 @@ The controller asks for a profile name stored in `DRIVE_PROFILE_DIR`. For exampl
 
 - `balanced` — Real-ESRGAN, restrained image filters, optical-flow interpolation.
 - `rife_120fps` — Real-ESRGAN with neural RIFE 120 FPS interpolation.
-- `realcugan_vulkan` — Real-CUGAN Vulkan GPU profile.
+- `realcugan_cpu` — Real-CUGAN CPU profile.\n- `realcugan_vulkan` — Real-CUGAN Vulkan GPU profile.
 - `anime4kcpp_rife` — Anime4KCPP v3.2 CNN upscaling with RIFE 120 FPS interpolation.
 
 Profiles are ordinary editable JSON files. Bundled templates are loaded directly from the repository; a same-named JSON file in the Drive profile folder overrides the bundled template. Add or edit files in `DRIVE_PROFILE_DIR` for personal presets. Nested objects merge recursively. The active job's input path, output path, log directory, profile directory and model cache are protected from profile overrides.
@@ -74,8 +74,8 @@ Notes: `deblur_strength` is a restrained unsharp-mask approximation, not a learn
 - Real-ESRGAN installs its inference packages without replacing the Colab-provided Torch/torchvision stack. If the runtime's Torch stack is incompatible, the worker stops with an error rather than silently replacing CUDA packages.
 - Real-ESRGAN anime weights and RIFE checkpoints are cached under `DRIVE_MODEL_DIR`.
 - RIFE is based on the upstream ECCV2022-RIFE implementation and its published pretrained model archive. It is an older upstream codebase; compatibility with current Colab Python, NumPy and Torch still needs a real runtime check.
-- Real-CUGAN uses its upstream Linux ncnn/Vulkan release. Real-CUGAN ncnn-vulkan requires a working Vulkan device and driver; configure `upscale.gpu_id` to the available Vulkan device index. The preset is named `realcugan_vulkan` because it is not a CPU backend.
-- Anime4KCPP v3.2 is built in CPU mode from source and its CLI directory is cached on Drive. Its default model is `acnet-legacy-gan`; model and processor are editable in JSON profiles. This is the CNN-based Anime4KCPP v3 line, not the older Anime4K GLSL shader pipeline.
+- Real-CUGAN uses its upstream Linux ncnn/Vulkan release. Real-CUGAN ncnn-vulkan requires a working Vulkan device and driver; configure `upscale.gpu_id` to the available Vulkan device index. Use `gpu_id=-1` for CPU or a non-negative Vulkan device index for GPU.
+- Anime4KCPP v3.2 is built in CPU mode from source and its CLI directory is cached on Drive. Native upscaler executables are copied to local Colab storage before execution because Drive mounts are not reliable executable locations. Its default model is `acnet-legacy-gan`; model and processor are editable in JSON profiles. This is the CNN-based Anime4KCPP v3 line, not the older Anime4K GLSL shader pipeline.
 - RIFE target FPS must be an integer. RIFE receives an intermediate video without audio; the worker remuxes original audio and optional subtitles afterward.
 - If the source already meets/exceeds target FPS, interpolation is skipped.
 
