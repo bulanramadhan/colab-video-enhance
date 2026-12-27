@@ -723,7 +723,7 @@ def upload_source_videos(files):
         message.append("Dilewati (format tidak didukung atau file sudah ada): " + ", ".join(skipped))
     if errors:
         message.append("Gagal: " + " | ".join(errors))
-    return gr.update(choices=choices, value=selected), "\\n".join(message) or "Tidak ada video yang diunggah."
+    return gr.update(choices=choices, value=selected), "\n".join(message) or "Tidak ada video yang diunggah."
 
 def make_app():
     SOURCE_DIR.mkdir(parents=True, exist_ok=True)
