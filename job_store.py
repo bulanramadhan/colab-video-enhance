@@ -122,7 +122,15 @@ def _event(db: sqlite3.Connection, job_id: str | None, message: str, level: str 
 def enqueue(source: str, args: tuple[Any, ...]) -> str:
     now = time.time()
     job_id = uuid.uuid4().hex[:12]
-    encoded = json.dumps(list(args), ensure_ascii=False)
+    persisted_args = list(args)
+    # Give every queued render a unique output suffix so duplicate source
+    # videos or different presets cannot silently overwrite one another.
+    if persisted_args and isinstance(persisted_args[-1], dict):
+        config = persisted_args[-1]
+        output_config = config.setdefault("output", {})
+        base_suffix = str(output_config.get("suffix", "_enhanced"))
+        output_config["suffix"] = f"{base_suffix}_{job_id}"
+    encoded = json.dumps(persisted_args, ensure_ascii=False)
     with _DB_LOCK, _connect() as db:
         position = db.execute("SELECT COALESCE(MAX(position), 0) + 1 FROM jobs WHERE status='queued'").fetchone()[0]
         db.execute(
