@@ -58,6 +58,7 @@ echo "============================================================"
 echo "[INFO] Repository : $GITHUB_REPO"
 echo "[INFO] Branch     : $GITHUB_BRANCH"
 echo "[INFO] Session    : $SESSION_NAME"
+command -v timeout >/dev/null 2>&1 || { echo "[ERROR] Perintah timeout tidak tersedia. Install: pkg install coreutils"; exit 1; }
 
 # A status-command failure is not proof that the session is absent: it may be
 # an authentication, network, or API timeout. Never create a duplicate session
@@ -83,7 +84,6 @@ check_drive_mount() {
     : >"$OUTPUT_FILE"
     echo "[INFO] $label"
     if ! timeout 120s colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" --timeout 90 >"$OUTPUT_FILE" 2>&1; then
-        local rc=$?
         cat "$OUTPUT_FILE"
         echo "[ERROR] Pemeriksaan Drive gagal atau timeout saat menjalankan colab exec."
         echo "[INFO] Periksa sesi: colab status -s $SESSION_NAME"
