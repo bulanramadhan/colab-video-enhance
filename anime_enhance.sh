@@ -137,28 +137,28 @@ def number(label, default, allowed):
 
 print("\\n========== KONFIGURASI ENHANCEMENT ==========")
 mode = choose("Mode kualitas:", [
-    ("1", "Cepat - proses lebih ringan"),
-    ("2", "Seimbang - rekomendasi"),
-    ("3", "Kualitas tinggi - proses lebih lama"),
+    ("1", "Cepat - Real-ESRGAN CUDA, tanpa interpolasi, NVENC"),
+    ("2", "Seimbang - CUDA + RIFE + NVENC (rekomendasi)"),
+    ("3", "Kualitas tinggi - CUDA + RIFE + NVENC"),
     ("4", "Kustom - atur parameter utama sendiri"),
 ], "2")
 if mode == "1":
     data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=2, tile=256, half_precision=True)
     data["target"].update(width=1280, height=720, fps=30)
     data["temporal"]["interpolation_enabled"] = False
-    data["output"].update(video_codec="libx264", crf=20, preset="veryfast")
+    data["output"].update(video_codec="h264_nvenc", crf=20, preset="veryfast")
 elif mode == "2":
     data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
     data["target"].update(width=1920, height=1080, fps=60)
     data["temporal"]["interpolation_enabled"] = True
-    data["temporal"].update(interpolation_backend="ffmpeg_minterpolate", target_fps=60)
-    data["output"].update(video_codec="libx264", crf=18, preset="medium")
+    data["temporal"].update(interpolation_backend="rife", target_fps=60)
+    data["output"].update(video_codec="h264_nvenc", crf=18, preset="medium")
 elif mode == "3":
     data["upscale"].update(enabled=True, backend="realesrgan", model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
     data["target"].update(width=3840, height=2160, fps=60)
     data["temporal"]["interpolation_enabled"] = True
     data["temporal"].update(interpolation_backend="ffmpeg_minterpolate", target_fps=60)
-    data["output"].update(video_codec="libx265", crf=16, preset="slow")
+    data["output"].update(video_codec="hevc_nvenc", crf=16, preset="medium")
 else:
     data["target"]["width"] = int(number("Lebar output", data["target"]["width"], ["1280", "1920", "2560", "3840"]))
     data["target"]["height"] = int(number("Tinggi output", data["target"]["height"], ["720", "1080", "1440", "2160"]))
@@ -167,17 +167,17 @@ else:
     data["target"]["fps"] = fps
     data["temporal"]["target_fps"] = fps
     data["temporal"]["interpolation_enabled"] = choose("Interpolasi frame:", [("1", "Aktif"), ("2", "Nonaktif")], "1") == "1"
-    data["output"]["video_codec"] = choose("Codec video:", [("1", "H.264 - kompatibilitas tinggi"), ("2", "H.265 - ukuran lebih kecil")], "1")
-    data["output"]["video_codec"] = "libx264" if data["output"]["video_codec"] == "1" else "libx265"
+    data["output"]["video_codec"] = choose("Codec video:", [("1", "H.264 NVIDIA NVENC - GPU"), ("2", "H.265 NVIDIA NVENC - GPU")], "1")
+    data["output"]["video_codec"] = "h264_nvenc" if data["output"]["video_codec"] == "1" else "hevc_nvenc"
     data["output"]["crf"] = int(number("CRF (lebih kecil = kualitas lebih tinggi)", data["output"]["crf"], ["16", "18", "20", "22", "24"]))
     data["output"]["preset"] = choose("Kecepatan encoding:", [("1", "veryfast"), ("2", "medium"), ("3", "slow")], "2")
     data["output"]["preset"] = {"1": "veryfast", "2": "medium", "3": "slow"}[data["output"]["preset"]]
 
 # Select the AI upscaling engine independently from the quality preset.
 engine = choose("Pilih engine AI upscaling:", [
-    ("1", "Real-ESRGAN - model khusus anime"),
-    ("2", "Real-CUGAN - alternatif anime berbasis ncnn/Vulkan"),
-    ("3", "Anime4KCPP - enhancement anime berbasis Anime4K"),
+    ("1", "Real-ESRGAN - CUDA (NVIDIA GPU), model khusus anime"),
+    ("2", "Real-CUGAN - Vulkan GPU (NVIDIA), bukan CUDA"),
+    ("3", "Anime4KCPP - CPU (tidak disarankan untuk mode GPU)"),
     ("4", "Nonaktif - tanpa AI upscaling"),
 ], "1")
 if engine == "1":
