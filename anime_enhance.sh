@@ -59,25 +59,51 @@ echo "[INFO] Repository : $GITHUB_REPO"
 echo "[INFO] Branch     : $GITHUB_BRANCH"
 echo "[INFO] Session    : $SESSION_NAME"
 
-if ! colab status -s "$SESSION_NAME"; then
-    echo "[INFO] Membuat Colab session..."
-    run_visible colab new -s "$SESSION_NAME" --gpu T4 || { echo "[ERROR] Gagal membuat session."; exit 1; }
+# A status-command failure is not proof that the session is absent: it may be
+# an authentication, network, or API timeout. Never create a duplicate session
+# based on an ambiguous failure.
+STATUS_FILE="$TMP_DIR/colab_status.txt"
+echo "[INFO] Memeriksa status Colab session..."
+if ! timeout 35s colab status -s "$SESSION_NAME" >"$STATUS_FILE" 2>&1; then
+    cat "$STATUS_FILE"
+    echo "[ERROR] Status sesi tidak dapat dipastikan (koneksi/API/auth timeout atau error CLI)."
+    echo "[INFO] Periksa manual: colab status -s $SESSION_NAME"
+    echo "[INFO] Jika sesi memang belum ada, buat dengan: colab new -s $SESSION_NAME --gpu T4"
+    exit 1
 fi
+cat "$STATUS_FILE"
 
 cat > "$TMP_DIR/check_drive.py" <<'PY'
 import os
 print("DRIVE_MOUNTED=" + ("1" if os.path.ismount("/content/drive") else "0"), flush=True)
 PY
 
-if ! colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" >"$OUTPUT_FILE" 2>&1; then
-    cat "$OUTPUT_FILE"; echo "[ERROR] Tidak dapat memeriksa Colab Drive."; exit 1
-fi
+check_drive_mount() {
+    local label="$1"
+    : >"$OUTPUT_FILE"
+    echo "[INFO] $label"
+    if ! timeout 120s colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" --timeout 90 >"$OUTPUT_FILE" 2>&1; then
+        local rc=$?
+        cat "$OUTPUT_FILE"
+        echo "[ERROR] Pemeriksaan Drive gagal atau timeout saat menjalankan colab exec."
+        echo "[INFO] Periksa sesi: colab status -s $SESSION_NAME"
+        echo "[INFO] Jika sesi tidak merespons, pulihkan/restart sesi dari Colab lalu jalankan ulang."
+        return 1
+    fi
+    cat "$OUTPUT_FILE"
+    grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"
+}
 
-if ! grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"; then
-    echo "[INFO] Google Drive belum ter-mount. Ikuti autentikasi yang ditampilkan."
+if ! check_drive_mount "Memeriksa Google Drive pada sesi Colab..."; then
+    if ! grep -q "DRIVE_MOUNTED=0" "$OUTPUT_FILE"; then
+        echo "[ERROR] Status Drive tidak diketahui; tidak akan mencoba mount atau membuat sesi baru."
+        exit 1
+    fi
+    echo "[INFO] Google Drive belum ter-mount. Memulai proses mount..."
     run_visible colab drivemount -s "$SESSION_NAME" || { echo "[ERROR] Mount Drive gagal."; exit 1; }
-    if ! colab exec -s "$SESSION_NAME" -f "$TMP_DIR/check_drive.py" >"$OUTPUT_FILE" 2>&1 || ! grep -q "DRIVE_MOUNTED=1" "$OUTPUT_FILE"; then
-        cat "$OUTPUT_FILE"; echo "[ERROR] Verifikasi mount Drive gagal."; exit 1
+    if ! check_drive_mount "Memverifikasi ulang Google Drive..."; then
+        echo "[ERROR] Drive belum terverifikasi setelah mount."
+        exit 1
     fi
 fi
 echo "[OK] Google Drive siap."
