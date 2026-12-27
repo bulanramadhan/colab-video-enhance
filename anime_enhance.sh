@@ -166,6 +166,25 @@ else:
     data["output"]["preset"] = choose("Kecepatan encoding:", [("1", "veryfast"), ("2", "medium"), ("3", "slow")], "2")
     data["output"]["preset"] = {"1": "veryfast", "2": "medium", "3": "slow"}[data["output"]["preset"]]
 
+# Select the AI upscaling engine independently from the quality preset.
+engine = choose("Pilih engine AI upscaling:", [
+    ("1", "Real-ESRGAN - model khusus anime"),
+    ("2", "Real-CUGAN - alternatif anime berbasis ncnn/Vulkan"),
+    ("3", "Anime4KCPP - enhancement anime berbasis Anime4K"),
+    ("4", "Nonaktif - tanpa AI upscaling"),
+], "1")
+if engine == "1":
+    data["upscale"].update(enabled=True, backend="realesrgan",
+        model="RealESRGAN_x4plus_anime_6B", scale=4, tile=256, half_precision=True)
+elif engine == "2":
+    data["upscale"].update(enabled=True, backend="realcugan",
+        scale=2, noise_level=0, tile=0, gpu_id=0)
+elif engine == "3":
+    data["upscale"].update(enabled=True, backend="anime4kcpp",
+        model="acnet-legacy-gan", processor="cpu", device_id=0, scale=2, threads=2)
+else:
+    data["upscale"]["enabled"] = False
+
 data.setdefault("input", {})["path"] = source
 data.setdefault("output", {})["directory"] = dest
 runtime = data.setdefault("runtime", {})
@@ -178,7 +197,14 @@ if profile.strip():
 print("\\n========== RINGKASAN ==========")
 print(f"Mode: {['', 'Cepat', 'Seimbang', 'Kualitas tinggi', 'Kustom'][int(mode)]}")
 print(f"Output: {data['target']['width']}x{data['target']['height']} @ {data['target']['fps']} FPS")
-print(f"Upscale: {data['upscale']['backend']} x{data['upscale']['scale']} | Model: {data['upscale']['model']}")
+if data["upscale"].get("enabled", True):
+    print(f"Engine AI: {data['upscale']['backend']} | Skala x{data['upscale']['scale']} | Model: {data['upscale'].get('model', 'default')}")
+    if data["upscale"]["backend"] == "realcugan":
+        print(f"Real-CUGAN: noise level {data['upscale'].get('noise_level', 0)} | GPU id {data['upscale'].get('gpu_id', 0)}")
+    elif data["upscale"]["backend"] == "anime4kcpp":
+        print(f"Anime4KCPP: {data['upscale'].get('model')} | processor {data['upscale'].get('processor', 'cpu')}")
+else:
+    print("AI upscaling: Nonaktif")
 print(f"Interpolasi: {'Aktif' if data['temporal']['interpolation_enabled'] else 'Nonaktif'}")
 print(f"Encoding: {data['output']['video_codec']} | CRF {data['output']['crf']} | preset {data['output']['preset']}")
 if input("Mulai enhancement dengan konfigurasi ini? [y/N]: ").strip().lower() not in ("y", "ya"):
