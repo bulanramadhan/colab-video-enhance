@@ -277,7 +277,10 @@ def process_video(source, cfg):
                 cmd += ["-c:s", "mov_text"]
             else:
                 cmd += ["-c:s", "copy"]
-        cmd += ["-shortest", "-movflags", "+faststart", str(output)]
+        cmd += ["-shortest"]
+        if container.lower() == "mp4":
+            cmd += ["-movflags", "+faststart"]
+        cmd += [str(output)]
         run(cmd, "Menyusun video dan mempertahankan audio")
         LOG.info("Selesai: %s (%.2f GiB)", output, output.stat().st_size / 1024**3)
     finally:
